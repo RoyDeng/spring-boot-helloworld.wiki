@@ -94,6 +94,8 @@ The ASK command in this result indicates that the hash slot 13320 where the key-
 
 The implementation methods of single-node redis and redis cluster clients are different. The general processing flow of redis cluster clients is as follows:
 
+![ASK redirect](https://user-images.githubusercontent.com/29953421/230345181-5b28a2e9-fa3c-4290-9fab-f748c7ad30d2.png)
+
 * Initialization and normal access
 
   1. The client initializes, randomly selects a node for communication, and obtains the hashslot->node mapping table and nodes information.
@@ -134,6 +136,8 @@ The following are typical scenarios:
 #### Replica and Fault Tolerance
 
 In the Redis cluster solution, each master has a corresponding slave. When the master node fails, the cluster can elect a new master node from the alternative slaves, so as to continue to provide external service capabilities for the slots on the master.
+
+![Failover](https://user-images.githubusercontent.com/29953421/230424426-0ac8a068-7f91-4059-984c-235d7c78d119.png)
 
 * Offline Faulty Node
 
@@ -190,7 +194,31 @@ Its purpose is to copy the slot from one node to another, the specific command i
 * Execute on the target node: cluster setslot {slot} importing {sourceNodeId}.
 * Execute on the source node: cluster setslot {slot} migrating {targetNodeId}.
 
-## Use More
+## Learn More
+
+### Why is the Hash Slot of Redis Cluster 16384?
+
+The CRC16 algorithm generates a hash value with 16 bits, which can generate 65536 (2^16) values, that is to say, the values ​​are distributed between 0 and 65535.
+
+* A normal heartbeat packet carries the complete configuration of the node, which can update the configuration in an idempotent manner. If using 16384 sockets, it takes 2KB (16384/8); if using 65536 sockets, it takes 8KB (65536/8).
+* Redis Cluster is unlikely to scale to more than 1000 master nodes, too many may cause network congestion.
+* A range of 16384 slots is appropriate to ensure that each master node has enough slots when the cluster scales to 1000 nodes.
+
+During transmission, the bitmap is compressed, and the lower the filling rate of the bitmap, the higher the compression rate.
+
+```
+Bitmap filling rate = Slots / N (N represents the number of nodes)
+```
+
+So, with a low slot count, the fill ratio will be lower and the compression ratio will be higher.
+
+Taken together, considering the size of the heartbeat packet, network bandwidth, heartbeat concurrency, and compression ratio, 16384 slots are more advantageous and can meet business needs.
+
+### Why is it not recommended to use publish and subscribe in Redis Cluster?
+
+In cluster mode, all publish commands will be broadcast to all nodes (including slave nodes), causing each publish data to be transmitted once to all nodes in the cluster, which increases the bandwidth burden and is frequently used in clusters with a large number of nodes pub will seriously consume bandwidth and is not recommended.
+
+## Other Solutions
 
 ### Hash Tag
 
@@ -228,7 +256,6 @@ The general effect is as follows: basically, if a key contains a pattern like "{
 
 
 Only the content between the first { and the first } on its right will be used to calculate the hash value, if the middle content is empty, then the entire key will be calculated, see the following example:
-
 
 * For example, the two keys {user1000}.following and {user1000}.followers will be hashed into the same hash slot, because only the substring user1000 will be used to calculate the hash value.
 * For the key foo{}{bar}, the entire key is used to calculate the hash value because there is no character between the first occurrence of { and the first occurrence of } to its right.
