@@ -10,7 +10,7 @@
 * The system tries to save all write operations made by clients connected to the majority of nodes. However, it is recognized that a small number of writes will still be lost.
 * Most of the master nodes are reachable, and for each unreachable master node has at least one of its slave nodes reachable, the Redis cluster can still perform partition (`Hash Slot`) operations.
 
-** Command Set
+## Command Set
 
 Redis Cluster implements all commands for processing single key values ​​that appear in non-distributed Redis versions (stand-alone or active/standby).
 
@@ -24,6 +24,8 @@ In Redis Cluster, nodes are responsible for storing data and recording the state
 
 In order to perform these tasks, all cluster nodes communicate through a TCP connection and a binary protocol (cluster connection, cluster bus). In this way, each node is connected to each other node on the cluster through a cluster connection (cluster bus). After connecting, all nodes use a gossip protocol to propagate cluster information, which can: discover new nodes, send ping packets (used to ensure that all nodes are working normally), and send cluster messages when certain conditions occur. Cluster connections are also used to publish or subscribe to messages in the cluster.
 
+![Model](https://user-images.githubusercontent.com/29953421/230291094-36c674a5-53f7-4b76-8f44-c83fde775e92.png)
+
 Since cluster nodes cannot proxy requests, clients may be redirected to other nodes using redirection errors -MOVED and -ASK. In theory, the client is free to send requests to all nodes in the cluster and be redirected when needed, so the client does not need to save the state of the cluster. However, clients that are able to cache mappings between keys and nodes can improve processing request performance.
 
 ## How to Store Key
@@ -35,6 +37,8 @@ The specific mapping process is divided into two steps: first, calculate a 16-bi
 So, how are these hash slots mapped to specific Redis instances?
 
 When we deploy the Redis Cluster solution, we can use the cluster create command to create a cluster. At this time, Redis will automatically distribute these slots evenly on the cluster instances. For example, if there are N instances in the cluster, then the number of slots on each instance is 16384/N. Of course, we can also use the cluster meet command to manually establish a connection between instances to form a cluster, and then use the cluster addslots command to specify the number of hash slots on each instance.
+
+![Map Distribution](https://user-images.githubusercontent.com/29953421/230287413-65386b10-36b4-4701-98c0-9a5da094e07e.png)
 
 There are 3 instances in the slice cluster in the figure, and assuming that there are 5 hash slots, we can first manually allocate hash slots through the following command: instance 1 saves hash slot 0 and 1, instance 2 saves hash slot 2 and 3, instance 3 holds hash slot 4.
 
