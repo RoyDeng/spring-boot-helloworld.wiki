@@ -10,13 +10,21 @@
 * The system tries to save all write operations made by clients connected to the majority of nodes. However, it is recognized that a small number of writes will still be lost.
 * Most of the master nodes are reachable, and for each unreachable master node has at least one of its slave nodes reachable, the Redis cluster can still perform partition (`Hash Slot`) operations.
 
-## Command Set
+## Limitations
 
 Redis Cluster implements all commands for processing single key values ​​that appear in non-distributed Redis versions (stand-alone or active/standby).
 
 Complex operations that use multiple keys, such as unions and intersections in sets, are not implemented.
 
 Redis Cluster does not support multiple databases like the stand-alone version of Redis. The cluster only has database 0, and it does not support the SELECT command.
+
+The following are typical scenarios:
+
+* Limited support for key batch operations.
+* Limited support for transaction operations.
+* Large key-value objects, such as lists and hashes, cannot be mapped to different nodes, but can only be mapped based on key.
+* Only one database is supported.
+* Slave replication Only one layer is allowed.
 
 ## Protocol
 
@@ -28,9 +36,67 @@ In order to perform these tasks, all cluster nodes communicate through a TCP con
 
 Since cluster nodes cannot proxy requests, clients may be redirected to other nodes using redirection errors -MOVED and -ASK. In theory, the client is free to send requests to all nodes in the cluster and be redirected when needed, so the client does not need to save the state of the cluster. However, clients that are able to cache mappings between keys and nodes can improve processing request performance.
 
+## High Availability
+
+### Replica and Fault Tolerance
+
+In the Redis cluster solution, each master has a corresponding slave. When the master node fails, the cluster can elect a new master node from the alternative slaves, so as to continue to provide external service capabilities for the slots on the master.
+
+* Offline Faulty Node
+
+  1.  Obtain the list of subjectively offline nodes judged by other nodes from the Gossip message (need to determine whether the source is the main node, if a node thinks that a node is subjectively offline, then it will ping in the Gossip ping message to other nodes).
+  2. Based on this information, update the local clusterNodes offline list.
+  3. Based on the local offline list, try to objectively offline the target node, if more than half of the nodes think that they are subjectively offline, it will become objective offline.
+  4. Notify other nodes of the objective offline message of the target node, notify other nodes that the faulty node will go offline immediately, and notify the slave node to switch to the master.
+
+* Failover
+
+After the slave node perceives that the master node is down, all the slave nodes of the master will participate in the election vote, and the node that wins the election will become the new master and provide external services.
+
+* Election Process
+
+  1. Confirm the election eligibility, unqualified slaves cannot participate in the election; judge whether the slave node has been out of contact with the master node for more than the specified time, each slave node can set a factor to determine its switching priority.
+  2. Prepare election time (delay trigger), the time of each node is affected by the offset, the closer to the master's offset, the faster.
+  3. Voting, the master node in the cluster votes for the slave that initiated the voting application.
+  4. If the slave gets most of the master's votes, it will switch to the master.
+
+* Switch the role of Slave
+
+  1. Cancel slaveof and become master.
+  2. Use clusterDelSlot to cancel the slot on the previous master, and use clusterAddSlot to delegate the slot to yourself.
+  3. Announce to the cluster that it has become the master.
+
+### Consistency
+
+There are two types of epochs in the Redis cluster:
+
+* currentEpoch: The topology version information of the entire cluster. Initialization starts from 0. If the node receives packets from other nodes and the sender's currentEpoch is greater than the currentEpoch of the current node, the current node updates the currentEpoch to the sender's currentEpoch. The current currentEpoch is only used for the failover process of the slave.
+
+  * When the slave finds that its master is offline, it will try to initiate a failover process. First increase the value of currentEpoch, and then initiate a canvassing request to all nodes.
+  * After other nodes receive the packet and find that the sender's currentEpoch is larger than their own, they will update their own currentEpoch and vote.
+
+* configEpoch: The version information of a single node configuration (responsible slots). The master notifies the list of slots it is responsible for externally, which will correspond to a configEpoch, and the configEpoch of all slaves is consistent with it. If a node receives two masters claiming conflicting slot mapping messages at the same time, it will judge the configEpoch in the two messages respectively, and believe the mapping relationship in the larger configEpoch message.
+
+  * The slave initiates an election, and after being successfully elected, it will try to replace the old master that has gone offline.
+  * The slave increases its own configEpoch to be the maximum of the current configEpoch of all cluster nodes.
+  * The slave sends a broadcast packet to all nodes, forcing other nodes to update the responsible node of the relevant slots as itself.
+
+### Scalability
+
+That is to modify the number of master nodes, usually because the number of machines is not enough (shrinkage), or because you want to adjust the response to external throughput based on actual business conditions. Need to use the command:
+
+```bash
+cluster setslot <slot> (importing|migrating|stable|node <node-id>)
+```
+
+Its purpose is to copy the slot from one node to another, the specific command is as follows:
+
+* Execute on the target node: cluster setslot {slot} importing {sourceNodeId}.
+* Execute on the source node: cluster setslot {slot} migrating {targetNodeId}.
+
 ## How to Store Key
 
-The Redis Cluster solution uses hash slots (Hash Slot) to handle the mapping relationship between data and instances. In the Redis Cluster solution, a slice cluster has a total of 16384 hash slots. These hash slots are similar to data partitions, and each key-value pair is mapped to a hash slot according to its key.
+The Redis Cluster solution uses hash slots (Hash Slot) to handle the mapping relationship between data and instances. In the Redis Cluster solution, a slice cluster has a total of `16384` hash slots. These hash slots are similar to data partitions, and each key-value pair is mapped to a hash slot according to its key.
 
 The specific mapping process is divided into two steps: first, calculate a 16-bit value according to the CRC16 algorithm according to the key of the key-value pair; The number represents a correspondingly numbered hash slot.
 
@@ -70,7 +136,7 @@ GET hello:key
 
 The ASK command in this result indicates that the hash slot 13320 where the key-value pair requested by the client is located is on the instance 172.16.19.5, but this hash slot is being migrated. At this point, the client needs to send an ASKING command to the instance 172.16.19.5 first. The meaning of this command is to let this instance allow the execution of the command sent by the client next. Then, the client sends a GET command to this instance to read data.
 
-## The use of Hash Tag
+## The Use of Hash Tag
 
 When Redis Cluster calculates the hash slot, it will calculate a special case at the same time, which is the hash tag. What is the role of this? is to ensure that both keys are in the same hash slot. So how to ensure this thing? First look at a piece of C source code:
 
@@ -116,3 +182,4 @@ Only the content between the first { and the first } on its right will be used t
 According to this algorithm, if a key starts with {}, then it will be used to calculate the hash value as the whole key.
 
 So if you want to map all the relevant keys of a user to the same hash slot, then you can do it according to the hash tag.
+
