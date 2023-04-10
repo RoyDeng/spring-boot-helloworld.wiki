@@ -354,10 +354,10 @@ In RabbitMQ, when a queue has multiple consumers, the order cannot be guaranteed
 
 ### Why We Use It
 
-Clusters are mainly used to achieve high availability and load balancing.
+Clusters are mainly used to achieve high availability and load balance.
 
 * High availability: If some MQ servers in the cluster are unavailable, the client can also connect to other MQ servers.
-* Load balancing: In a high-concurrency scenario, a single MQ server can handle limited messages, which can be distributed to multiple MQ servers.
+* Load balance: In a high-concurrency scenario, a single MQ server can handle limited messages, which can be distributed to multiple MQ servers.
 
 RabbitMQ has two cluster modes:
 
@@ -374,7 +374,7 @@ RabbitMQ authenticates through `/var/lib/rabbitmq/.erlang.cookie`, which needs t
 
 There are two types of nodes in the cluster:
 
-* Disk node: Put metadata (including queue name attribute, switch type name attribute, binding, vhost) on disk.
+* Disk node: Put metadata (including queue name attribute, switch type name attribute, binding, virtual host) on disk.
 * Memory Node: Put metadata in memory.
 
 ```
@@ -450,3 +450,29 @@ Quorum queues are for those scenarios where data safety trumps all. Just remembe
 Declare a queue by setting the `x-queue-type` argument to quorum. This will declare a quorum queue with up to five replicas, which is the default. For example, a cluster of three nodes will have three replicas, one on each node. If you had a cluster of seven nodes, five out of the seven nodes would each host one replica while two particular nodes would not have any replicas.
 
 After declaring a quorum queue, you can bind it to any exchange just as with other queue types.
+
+### High Availability
+
+After the cluster is built successfully, if there are multiple memory nodes, which memory node should the producer and consumer connect to? If we choose the server to use according to a certain strategy in our code, then every place must be modified. There will be a lot of repetitions in the client code, and it will be more troublesome to modify.
+
+Therefore, a load balance component (such as HAProxy, LVS, Nginx) is required, and the load component is used for routing. At this time, you only need to connect to the IP address of the load component.
+
+![Connect to brokers with a load balancer](https://user-images.githubusercontent.com/29953421/230930718-7cb68462-3eb5-46b7-bcce-2544135e0b56.png)
+
+However, what if the components of this load also hang up? The client cannot connect to any server. Therefore, the load software itself also needs to be a cluster. Here comes a new question, if there are two loaded software, which one should the client connect to?
+
+![Connect to brokers with load balancers](https://user-images.githubusercontent.com/29953421/230931807-187a28a7-b9d3-46d0-9cb5-7596ff69bfa5.png)
+
+Loading on top of load is not a good idea. At this time, we have to change our thinking.
+
+We should need such a component:
+
+1. It has a routing (load) function, which can monitor the status of nodes in the cluster (such as monitoring HAProxy). If a node is abnormal or fails, it will be removed.
+
+2. In order to improve availability, it can also deploy multiple services, but there is only one automatically elected MASTER server (called the master router), which is realized by broadcasting heartbeat messages.
+
+3. The MASTER server provides a virtual IP to the outside world and provides various network functions. That is, whoever grabs the VIP will provide network services to the outside world. The application only needs to connect to this IP.
+
+This protocol is called VRRP (Virtual Router Redundancy Protocol), and this component is `Keepalived`, which has the functions of Load Balance and High Availability.
+
+![Load-balanced RabbitMQ Cluster Architecture](https://user-images.githubusercontent.com/29953421/230944623-af7e193a-c31d-434f-86d7-c3bb0629b4ce.png)
