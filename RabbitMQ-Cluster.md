@@ -362,7 +362,7 @@ Clusters are mainly used to achieve high availability and load balancing.
 RabbitMQ has two cluster modes:
 
 * Common Cluster
-* Mirrored Queue
+* Mirrored Queues
 
 ### How It Supports Cluster
 
@@ -397,6 +397,56 @@ Cluster configuration steps:
 
 ### Common Cluster
 
-### Mirrored Queue
+### Mirrored Queues
 
-![Mirrored Queue](https://user-images.githubusercontent.com/29953421/230848070-c59d8356-f95d-4dcf-8183-60e9b34d271e.png)
+In the mirror queue, the message content will be synchronized between the mirror nodes, and the availability is higher. However, there are also certain side effects, the system performance will be reduced, and the cost of synchronization is relatively high when there are too many nodes.
+
+![Chain Replication](https://user-images.githubusercontent.com/29953421/230896927-8e75ef41-4cdb-4026-bb26-b71de088246f.png)
+
+There are also some pain points regarding this replication algorithm which centre on how it handles mirrors that leave the ring either because of a server restart, a node failure or a network partition.
+
+When a mirror has been out of communication with its peers beyond a certain time limit, it is removed from the ring and the queue continues to be available. The problems occur upon the mirror rejoining the ring again. First the mirror discards all its data and then, optionally, a process called synchronisation begins. 
+
+Synchronisation is where the master replicates its current messages to a mirror. This is a stop the world process where the queue becomes frozen until synchronisation is complete. This becomes a problem if the queue is very big as the period of unavailability can be long.
+
+![Stop the world synchronisation.](https://user-images.githubusercontent.com/29953421/230896992-008d6ef9-f740-491a-ba52-dabdb3ee3e73.png)
+
+Another option is to not synchronise a rejoining mirror with the master. In this case we end up with lower redundancy but avoid potentially painful synchronisation. Of course, if the queue is empty or has few messages then synchronisation doesn’t pose a big problem.
+
+Another important topic is how it handles network partitions. When a partition occurs that splits a cluster into two halves, we’ll end up with one or more mirrors that lose communications with the master. As an administrator we can choose availability or consistency at this point. The cluster_partition_handling configuration determines how RabbitMQ handles the partition.
+
+If we don’t want to lose messages, then we’ll configure the cluster to use pause-minority mode. This basically stops all brokers on the minority side of a partition. On the majority side (if there is one) the queue continues to operate, just with reduced redundancy. Once the partition is resolved, the cluster returns to normality. This strategy chooses consistency (albeit with less redundancy) over availability.
+
+![Pause minority mode causes unavailability for clients connected to minority side.](https://user-images.githubusercontent.com/29953421/230897195-8e24fe85-6bea-4bba-b75d-bdaf52a846b5.png)
+
+If we want continued availability on both sides of the partition then we can choose ignore or auto-heal mode. This will allow a mirror to be promoted to master, meaning we have a master on both sides. This allows the queue to continue to receive and deliver messages no matter which side of the partition a client is connected to. Unfortunately, on resolving the partition one side of the partition is chosen as the victim and restarted, losing any messages in the queue on that side. This is not an ideal option, but in some scenarios it can still better suit your needs than becoming unavailable.
+
+![Auto-heal provides continued availability at the cost of potential data loss.](https://user-images.githubusercontent.com/29953421/230897200-6c4c6671-c399-49f7-9632-498c64e25a6b.png)
+
+We needed a better replication algorithm and that is how quorum queues were born.
+
+### Quorum Queues
+
+[Quorum queues](https://www.rabbitmq.com/quorum-queues.html) do not use chained replication but are based on the well established and mathematically proven Raft protocol. `Raft` is a consensus algorithm for replicating a log of operations across a cluster of nodes. It requires a quorum (a majority) of participating nodes to be available and to agree on each new operation appended to the distributed log. This is where quorum queues get their name. 
+
+What operations does a queue have? We have enqueue operations and consumer acknowledgement operations. Just like with mirrored queues, all clients interact with a leader, whose job it is to then replicate the enqueues and acks to its followers.
+
+![A quorum queue with one leader and two followers.](https://user-images.githubusercontent.com/29953421/230899665-9342dcd9-90ae-4f98-8529-88a165e3989c.png)
+
+The algorithm is more efficient and can achieve higher throughput than mirrored queues. It does have higher end-to-end latencies and those latencies closely correspond to the throughput/latency of your disks. Quorum queues only confirm messages once written to disk on a majority and so disk performance plays a large role in quorum queue performance.
+
+#### No Difficult Decisions
+
+There is no stop the world synchronisation, no throwing away data on rejoining, no difficult decisions to make about automatic vs manual synchronisation at all. There is no availability vs consistency choice to make; a quorum queue will only confirm a message once it has been replicated to a majority of nodes. If a majority is down then you lose availability.
+
+#### Network Partitions
+
+When it comes to network partitions quorum queues are much simpler. Firstly they use a separate and much faster failure detector that can detect partitions rapidly and trigger fast leader elections meaning that availability is either not impacted or is quickly restored. The cluster_partition_handling configuration does not apply to quorum queues though the pause_minority mode can still affect a quorum queue as when a minority side is paused, any quorum queue leaders hosted on that node will become unavailable. However due to the speed of the failure detector, in the event of a partition, a leader election should have selected a new leader well before this pause is triggered.
+
+Quorum queues are for those scenarios where data safety trumps all. Just remember though that data safety starts with applications doing the right thing, using publisher confirms and consumer acks correctly. Quorum queues do have some limitations and gotchas and we’ll be taking a look at those later in the series.
+
+#### How to Use It
+
+Declare a queue by setting the `x-queue-type` argument to quorum. This will declare a quorum queue with up to five replicas, which is the default. For example, a cluster of three nodes will have three replicas, one on each node. If you had a cluster of seven nodes, five out of the seven nodes would each host one replica while two particular nodes would not have any replicas.
+
+After declaring a quorum queue, you can bind it to any exchange just as with other queue types.
