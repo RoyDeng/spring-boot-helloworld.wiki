@@ -94,6 +94,7 @@ When the producer sends a message, it will carry a routing key. Only when the ro
 
 ![Direct Exchange](https://user-images.githubusercontent.com/29953421/230730041-b5da576f-873c-4cfc-8487-ba50db6703ae.png)
 
+For example, if an iPhone 14 is added to the product inventory, and the consumer of the iPhone 12 promotion activity specifies the routing key as iphone14, only this promotion activity will receive the message, and other promotion activities will not care about and will not consume the news of this routing key.
 
 ### Topic Exchange
 
@@ -101,6 +102,7 @@ When a queue is bound to an exchange of topic type, wildcards can be used in the
 
 ![Topic Exchange](https://user-images.githubusercontent.com/29953421/230730190-ee94c540-f576-421c-9fcf-ec94725a7bd3.png)
 
+The iPhone promotion can receive messages with the subject of iPhone, such as iPhone 13, iPhone 14, etc.
 
 ### Fanout Exchange
 
@@ -111,6 +113,290 @@ When an exchange of topic type is bound to a queue, it is not necessary to speci
 
 ### Headers Exchange
 
+
+
+![Headers Exchange](https://user-images.githubusercontent.com/29953421/230734085-9bc12f68-9882-49c9-acc8-0fbd02631fe9.png)
+
 ### Default Exchange
 
 ### Dead Letter Exchange
+
+## More
+
+### TTL (Time To Live)
+
+There are two settings:
+
+1. Set the message expiration time through the queue properties. All messages in the queue will expire when they are not consumed for a period of time.
+2. Set the expiration time of a single message Specify the message attribute when sending the message.
+
+If both Message TTL and Queue TTL are specified, the smaller time takes effect.
+
+### Delay Queue
+
+In our actual business, we have some scenarios that need to delay sending messages, for example:
+
+1. There is a smart water heater at home, which needs to be turned on after 30 minutes.
+2. Unpaid orders will be closed after 15 minutes.
+
+RabbitMQ does not support delay queues. In general, there are three implementations:
+
+1. Store it in the database first, and scan it with a scheduled task.
+2. Use RabbitMQ's Dead Letter Queue to implement.
+3. Use the rabbitmq-delayed-message-exchange plugin.
+
+### Flow Control
+
+When RabbitMQ produces MQ messages much faster than it consumes messages, it will generate a large amount of message accumulation, occupy system resources, and cause machine performance to decline. We want to control the number of messages received by the server, what should we do?
+
+Queues have two properties that control their length:
+
+* x-max-length: The maximum number of messages stored in the queue. If this number is exceeded, the message at the head of the queue will be discarded.
+* x-max-length-bytes: The maximum message capacity (in bytes) stored in the queue. If this capacity is exceeded, the message at the head of the queue will be discarded.
+
+```
+It should be noted that setting the queue length is only meaningful in the case of message accumulation, and will delete the messages that entered the queue first, and cannot truly implement server-side current limiting.
+```
+
+#### Memory Control
+
+RabbitMQ will detect the physical memory value of the machine at startup. By default, when MQ occupies more than 40% of the memory, MQ will actively throw a memory warning and block all connections (Connections). You can adjust the memory threshold by modifying the rabbitmq.config file, the default value is 0.4, as follows:
+
+[{rabbit, [{vm_memory_high_watermark, 0.4}]}].
+
+It can also be set dynamically with commands. If it is set to 0, all messages cannot be published.
+
+rabbitmqctl set_vm_memory_high_watermark 0.3
+
+#### Disk Control
+
+Another way is to control the publishing of messages through disk. When the disk space is lower than the specified value (50MB by default), flow control measures will be triggered.
+
+```
+# To specify 30% of the disk or 2GB
+disk_free_limit.relative = 3.0
+disk_free_limit.absolute = 2GB
+```
+
+#### Client Control
+
+By default, if not configured, RabbitMQ will send queued messages to consumers as quickly as possible. Because consumers will cache messages locally, if there are too many messages, it may cause OOM or affect the normal operation of other processes.
+
+When consumers have limited ability to process messages, for example, the number of consumers is too small, or the processing time of a single message is too long, if we want to stop pushing messages before a certain number of messages are consumed, we must use Traffic restriction measures on the consumer side.
+
+The value of prefetch count can be set based on Consumer or channel, which means the maximum number of unacked messages on the Consumer side. When messages exceeding this value are not confirmed, RabbitMQ will stop delivering new messages to the consumer.
+
+channel.basicQos(2); // If more than 2 messages have not sent ACK, the current consumer will no longer accept queue messages
+channel.basicConsume(QUEUE_NAME, false, consumer);
+SimpleMessageListenerContainer
+
+container.setPrefetchCount(2);
+Spring Boot configuration:
+
+```
+spring.rabbitmq.listener.simple.prefetch=2
+```
+
+### Messages are Stored in Queue
+
+Queues persist in the database as long as there are no consumers.
+
+If RabbitMQ's service or hardware fails, such as system downtime, restart, shutdown, etc., it may cause the loss of messages in memory, so we need to save the message itself and metadata (queues, switches, bindings) to disk.
+
+How to solve:
+
+#### Queue Persistence
+
+```java
+@Bean("GpQueue")
+public Queue GpQueue() {
+    // QueueName, Durable, Exclusive, AutoDelete, Properties
+    return new Queue("GP_TEST_QUEUE", true, false, false, new HashMap<>());
+}
+```
+
+#### Switch Persistence
+
+```java
+@Bean("GpExchange")
+public DirectExchange exchange() {
+    // ExchangeName, Durable, Exclusive, AutoDelete, Properties
+    return new DirectExchange("GP_TEST_EXCHANGE", true, false, new HashMap<>());
+}
+
+#### Message Persistence
+
+```java
+MessageProperties messageProperties = new MessageProperties();
+messageProperties.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
+Message message = new Message("persistent_message".getBytes(), messageProperties);
+rabbitTemplate.send("GP_TEST_EXCHANGE", "gupao.test", message);
+```
+
+#### Cluster
+
+If there is only one RabbitMQ node, even if the switch, queue, and messages are persisted, if the service crashes or the hardware fails, the RabbitMQ service will be unavailable. Therefore, in order to improve the availability of MQ services and ensure the transmission of messages, we need There are multiple RabbitMQ nodes.
+
+### Consumers Subscribe to Queue and Consume Messages
+
+If the consumer does not have time to process the message after receiving the message, an exception occurs, or an exception occurs during the processing, which will cause 4 to fail. The server should know the consumer's reception of the message in some way, and decide whether to re-deliver the message to other consumers.
+
+RabbitMQ provides a message acknowledgment mechanism for consumers (message acknowledgment), consumers can automatically or manually send ACK to the server.
+
+If the ACK message is not received, after the consumer disconnects, RabbitMQ will send this message to other consumers. If there are no other consumers, the consumer will re-consume the message after restarting and execute the business logic repeatedly.
+
+When consumers subscribe to the queue, they can specify the autoAck parameter. When autoAck is equal to false, RabbitMQ will wait for the consumer to explicitly reply to the confirmation signal before removing the message from the queue.
+
+How to set manual ACK?
+
+SimpleRabbitListenerContainer or SimpleRabbitListenerContainerFactory
+
+```
+factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
+```
+
+application.properties
+
+```
+spring.rabbitmq.listener.direct.acknowledge-mode=manual
+spring.rabbitmq.listener.simple.acknowledge-mode=manual
+```
+
+Note the difference between these three values:
+
+* NONE: Automatic ACK
+* MANUAL: Manual ACK
+* AUTO: If the method does not throw an exception, send an ack.
+
+When an `AmqpRejectAndDontRequeueException` is thrown, the message will be rejected,
+And do not re-enter the team. When an `ImmediateAcknowledgeAmqpException` is thrown, the consumer will send an ACK. Other exceptions, the message will be rejected, and `requeue = true` will re-enqueue.
+
+In Spring Boot, How do consumers call ACK, or how to get Channel parameters?
+
+```java
+public class SecondConsumer {
+    @RabbitHandler
+    public void process(String msgContent,Channel channel, Message message) throws IOException {
+        System.out.println("Second Queue received msg : " + msgContent );
+        channel.basicAck(message.getMessageProperties().getDeliveryTag(), false);
+    }
+}
+```
+
+If the message cannot be processed or the consumption fails, there are also two rejection methods, Basic.Reject() rejects a single message, and Basic.Nack() rejects in batches. If the requeue parameter is set to true, this message can be re-stored in the queue to be sent to the next consumer (of course, when there is only one consumer, this method may cause infinite loop repeated consumption. Can be delivered to new queue, or just print the exception log).
+
+If the message cannot be processed or the consumption fails, there are also two rejection methods, Basic.Reject() rejects a single message, and Basic.Nack() rejects in batches. If the requeue parameter is set to true, this message can be re-stored in the queue to be sent to the next consumer (of course, when there is only one consumer, this method may cause infinite loop repeated consumption. Can be delivered to new queue, or just print the exception log).
+
+Thinking: Will the producer know that the server has received ACK or NACK? Even if the consumer does not receive the message, or there is an exception during consumption, the producer is completely unaware.
+
+For example, when we send out a courier, how do we know whether the recipient has received it? Because of the logistics tracking and receipt feedback, the sender can know.
+
+In the era when there were no telephones, how did we know whether the recipient had received the letter when we sent a letter? Only when we received a reply did we know that the letter we sent had been received.
+
+So, these are two ways for the producer to finally determine whether the consumer has successfully consumed:
+
+1. After receiving the message, the consumer calls the producer's API after processing it (thinking: does it destroy decoupling?)
+2. After receiving the message, the consumer sends a response message to the producer after processing.
+
+#### Consumer Callback
+
+1. Call the producer API For example: after the bill of lading system sends a broken screensaver message to other systems, other systems must call the API provided by the bill of lading system to modify the status of the data in the bill of lading system after processing the message. As long as the API is not called and the data status is not modified, the bill of lading system will consider that the downstream system has not received this message.
+
+2. Send a response message to the producer.
+
+
+
+#### Compensation Mechanism
+
+
+#### Message Idempotency
+
+If the consumer receives the producer's message successfully every time, but there is a problem when responding or calling the API, will there be repeated processing of the message? For example: deposit 100 yuan, ATM resends 5 times, the core system A total of 6 transactions were processed, and the balance increased by 600 yuan.
+
+Therefore, in order to avoid repeated processing of the same message, certain measures must be taken. The RabbitMQ server does not have this kind of control (the same batch of messages has an incremental DeliveryTag), it does not know whether you are going to send a message twice, and it can only be controlled on the consumer side.
+
+How to avoid repeated consumption of messages?
+
+Duplicate messages can occur for two reasons:
+
+The problem of the producer is that link 1 repeatedly sends messages. For example, when the Confirm mode is turned on but no confirmation is received, the consumer repeatedly delivers.
+There was a problem in link 4, because the consumer did not send ACK or other reasons, the message was delivered repeatedly.
+Producer code or network problem. For messages that are sent repeatedly, a unique business ID can be generated for each message, and repeated control can be done through logs or message storage.
+
+#### Eventually Consistent
+
+
+#### Order of Messages
+
+The sequence of messages means that the order in which consumers consume messages is consistent with the order in which producers produce messages.
+
+For example: merchant information is synchronized to other systems, there are three business operations:
+
+1. Add a store.
+2. Bind products.
+3. Activate a store.
+
+In this case, the order of message consumption cannot be reversed (the product cannot be bound and activated when the store does not exist).
+
+Another example:
+
+1. Publish a post.
+2. Post a reply.
+3. Delete a post.
+
+The order cannot be reversed.
+
+In RabbitMQ, when a queue has multiple consumers, the order cannot be guaranteed because different consumers consume messages at different speeds. Only when there is only one consumer in a queue can sequential consumption be guaranteed (different business messages are sent to different dedicated queues).
+
+![Order of Messages](https://user-images.githubusercontent.com/29953421/230775299-91b69cd9-e84a-4fdb-a03f-b0d7fab16588.png)
+
+## Cluster and High Availability
+
+### Why We Use It
+
+Clusters are mainly used to achieve high availability and load balancing.
+
+* High availability: If some MQ servers in the cluster are unavailable, the client can also connect to other MQ servers.
+* Load balancing: In a high-concurrency scenario, a single MQ server can handle limited messages, which can be distributed to multiple MQ servers.
+
+RabbitMQ has two cluster modes:
+
+* Common Cluster
+* Mirrored Queue
+
+### How It Supports Cluster
+
+When an application is used as a cluster, it needs to face the problems of data synchronization and communication. Because Erlang is inherently distributed, RabbitMQ naturally supports clusters and does not need to import ZK or databases to achieve data synchronization.
+
+RabbitMQ authenticates through `/var/lib/rabbitmq/.erlang.cookie`, which needs to be consistent on all nodes.
+
+### Node Type
+
+There are two types of nodes in the cluster:
+
+* Disk node: Put metadata (including queue name attribute, switch type name attribute, binding, vhost) on disk.
+* Memory Node: Put metadata in memory.
+
+```
+The memory node will store the address of the disk node on the disk (otherwise there will be no way to synchronize data after restarting). If it is a persistent message, it will be stored in memory and disk at the same time.
+```
+
+At least one disk node in the cluster is required to persist metadata. Otherwise, when all memory nodes crash, metadata cannot be synchronized. If no type is specified, it defaults to a disk node.
+
+We generally connect applications to memory nodes (reading and writing are fast), and disk nodes are used for backup.
+
+The cluster communicates in pairs through port 25672, and the port of the firewall needs to be opened.
+
+It should be noted that the RabbitMQ cluster cannot be built on the WAN unless plug-ins such as federation or shovel are used (it is not necessary to do the cluster in the same computer room).
+
+Cluster configuration steps:
+
+1. Configure hosts.
+2. Synchronize erlang.cookie.
+3. Join cluster.
+
+### Common Cluster
+
+### Mirrored Queue
+
+![Mirrored Queue](https://user-images.githubusercontent.com/29953421/230848070-c59d8356-f95d-4dcf-8183-60e9b34d271e.png)
