@@ -119,7 +119,71 @@ When an exchange of topic type is bound to a queue, it is not necessary to speci
 
 ### Default Exchange
 
+The default exchange is a pre-declared direct exchange with no name, usually referred by an empty string. When you use default exchange, your message is delivered to the queue with a name equal to the routing key of the message. Every queue is automatically bound to the default exchange with a routing key which is the same as the queue name.
+
+![Default Exchange](https://user-images.githubusercontent.com/29953421/231224335-37a5ada3-cd0e-4ff0-aa28-60fd0129ceae.png)
+
+For example, put the sent email into the message queue, and then the mail service gets the mail in the queue and sends it to the recipient.
+
 ### Dead Letter Exchange
+
+Messages can become Dead Letters in some cases.
+
+A dead letter exchange can be specified when the queue is created. The queue bound to the dead letter switch is called a dead letter queue. dead letter exchange is actually an ordinary switch, and dead letter queue is also an ordinary queue.
+
+![Dead Letter Exchange](https://user-images.githubusercontent.com/29953421/231221425-20befaec-2ab8-4ce7-b029-007d502f29ee.png)
+
+#### How Does a Message Become Dead Letter?
+
+* The message is rejected by the consumer and is not set to return to the queue: (NACK || Reject) && requeue == false.
+* Message is expired.
+* The queue reaches the maximum length, exceeding Max length (number of messages) or Max length bytes (number of bytes), and the first queued message will be sent to dead letter exchange.
+
+#### How to Use the Dead Letter Queue?
+
+1. Declare the original exchange (ORI_USE_EXCHANGE), the original queue (ORI_USE_QUEUE), and bind each other. The message in the queue expires in 10 seconds, because there is no consumer, it will become a dead letter. Specifies the dead letter exchange (DEAD_LETTER_EXCHANGE) of the original queue.
+
+```java
+@Bean("oriUseExchange")
+public DirectExchange exchange() {
+    return new DirectExchange("ORI_USE_EXCHANGE", true, false, new HashMap<>());
+}
+​
+@Bean("oriUseQueue") public Queue queue() {
+    Map<String, Object> map = new HashMap<String, Object>();
+    // Dead letter after 10 seconds.
+    map.put("x-message-ttl", 10000);
+    // After the message in the queue becomes a dead letter, it enters the dead letter exchange.
+    map.put("x-dead-letter-exchange", "DEAD_LETTER_EXCHANGE");
+    return new Queue("ORI_USE_QUEUE", true, false, false, map);
+}
+​
+@Bean
+public Binding binding(@Qualifier("oriUseQueue") Queue queue,@Qualifier("oriUseExchange") DirectExchange exchange) {
+    return BindingBuilder.bind(queue).to(exchange).with("gupao.ori.use");
+}
+```
+
+2. Declare dead letter exchange (DEAD_LETTER_EXCHANGE), dead letter queue (DEAD_LETTER_QUEUE), bind each other.
+
+```java
+@Bean("deatLetterExchange")
+public TopicExchange deadLetterExchange() {
+    return new TopicExchange("DEAD_LETTER_EXCHANGE", true, false, new HashMap<>());
+}
+@Bean("deatLetterQueue")
+public Queue deadLetterQueue() {
+    return new Queue("DEAD_LETTER_QUEUE", true, false, false, new HashMap<>());
+}
+@Bean
+public Binding bindingDead(@Qualifier("deatLetterQueue") Queue queue,@Qualifier("deatLetterExchange") TopicExchange exchange) {
+    // Unconditional routing.
+    return BindingBuilder.bind(queue).to(exchange).with("#");
+}
+```
+
+3. The final consumer monitors the dead letter queue.
+4. The producer sends a message.
 
 ## More
 
@@ -142,8 +206,8 @@ In our actual business, we have some scenarios that need to delay sending messag
 RabbitMQ does not support delay queues. In general, there are three implementations:
 
 1. Store it in the database first, and scan it with a scheduled task.
-2. Use RabbitMQ's Dead Letter Queue to implement.
-3. Use the rabbitmq-delayed-message-exchange plugin.
+2. Use RabbitMQ's `Dead Letter Queue` to implement.
+3. Use the `rabbitmq-delayed-message-exchange` plugin.
 
 ### Flow Control
 
@@ -162,11 +226,15 @@ It should be noted that setting the queue length is only meaningful in the case 
 
 RabbitMQ will detect the physical memory value of the machine at startup. By default, when MQ occupies more than 40% of the memory, MQ will actively throw a memory warning and block all connections (Connections). You can adjust the memory threshold by modifying the rabbitmq.config file, the default value is 0.4, as follows:
 
+```
 [{rabbit, [{vm_memory_high_watermark, 0.4}]}].
+```
 
 It can also be set dynamically with commands. If it is set to 0, all messages cannot be published.
 
+```
 rabbitmqctl set_vm_memory_high_watermark 0.3
+```
 
 #### Disk Control
 
@@ -186,11 +254,18 @@ When consumers have limited ability to process messages, for example, the number
 
 The value of prefetch count can be set based on Consumer or channel, which means the maximum number of unacked messages on the Consumer side. When messages exceeding this value are not confirmed, RabbitMQ will stop delivering new messages to the consumer.
 
-channel.basicQos(2); // If more than 2 messages have not sent ACK, the current consumer will no longer accept queue messages
+```java
+// If more than 2 messages have not sent ACK, the current consumer will no longer accept queue messages
+channel.basicQos(2);
 channel.basicConsume(QUEUE_NAME, false, consumer);
+```
+
 SimpleMessageListenerContainer
 
+```java
 container.setPrefetchCount(2);
+```
+
 Spring Boot configuration:
 
 ```
@@ -208,21 +283,22 @@ How to solve:
 #### Queue Persistence
 
 ```java
-@Bean("GpQueue")
-public Queue GpQueue() {
+@Bean("Queue")
+public Queue Queue() {
     // QueueName, Durable, Exclusive, AutoDelete, Properties
-    return new Queue("GP_TEST_QUEUE", true, false, false, new HashMap<>());
+    return new Queue("TEST_QUEUE", true, false, false, new HashMap<>());
 }
 ```
 
 #### Switch Persistence
 
 ```java
-@Bean("GpExchange")
+@Bean("Exchange")
 public DirectExchange exchange() {
     // ExchangeName, Durable, Exclusive, AutoDelete, Properties
-    return new DirectExchange("GP_TEST_EXCHANGE", true, false, new HashMap<>());
+    return new DirectExchange("TEST_EXCHANGE", true, false, new HashMap<>());
 }
+```
 
 #### Message Persistence
 
@@ -230,7 +306,7 @@ public DirectExchange exchange() {
 MessageProperties messageProperties = new MessageProperties();
 messageProperties.setDeliveryMode(MessageDeliveryMode.PERSISTENT);
 Message message = new Message("persistent_message".getBytes(), messageProperties);
-rabbitTemplate.send("GP_TEST_EXCHANGE", "gupao.test", message);
+rabbitTemplate.send("TEST_EXCHANGE", "gupao.test", message);
 ```
 
 #### Cluster
@@ -251,7 +327,7 @@ How to set manual ACK?
 
 SimpleRabbitListenerContainer or SimpleRabbitListenerContainerFactory
 
-```
+```java
 factory.setAcknowledgeMode(AcknowledgeMode.MANUAL);
 ```
 
