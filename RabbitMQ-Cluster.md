@@ -14,9 +14,9 @@ Also called message middleware. It refers to the platform-independent data excha
 
 To sum it up:
 
-* For operations with a large amount of data or time-consuming processing, we can introduce MQ to realize asynchronous communication, reduce the waiting of the client, and improve the response speed.
-* For systems that have a large impact on changes, MQ can be introduced to achieve decoupling and reduce direct dependencies between systems.
-* For systems with instantaneous traffic peaks, we can introduce MQ to implement traffic peak clipping to protect applications and databases.
+* For operations with a large amount of data or time-consuming processing, we can introduce message queue to realize asynchronous communication, reduce the waiting of the client, and improve the response speed.
+* For systems that have a large impact on changes, message queue can be introduced to achieve decoupling and reduce direct dependencies between systems.
+* For systems with instantaneous traffic peaks, we can introduce message queue to implement traffic peak clipping to protect applications and databases.
 
 # RabbitMQ
 
@@ -471,8 +471,16 @@ We should need such a component:
 
 2. In order to improve availability, it can also deploy multiple services, but there is only one automatically elected MASTER server (called the master router), which is realized by broadcasting heartbeat messages.
 
-3. The MASTER server provides a virtual IP to the outside world and provides various network functions. That is, whoever grabs the VIP will provide network services to the outside world. The application only needs to connect to this IP.
+3. The MASTER server provides a virtual IP to the outside world and provides various network functions. That is, whoever grabs the virtual internet protocol address will provide network services to the outside world. The application only needs to connect to this IP.
 
 This protocol is called VRRP (Virtual Router Redundancy Protocol), and this component is `Keepalived`, which has the functions of Load Balance and High Availability.
 
 ![Load-balanced RabbitMQ Cluster Architecture](https://user-images.githubusercontent.com/29953421/230944623-af7e193a-c31d-434f-86d7-c3bb0629b4ce.png)
+
+1. We have planned two memory nodes and one disk node. All nodes synchronize data through mirrored queues. Memory nodes are used for application access, and disk nodes are used to persist data.
+
+2. In order to realize the load on the two memory nodes, we installed two HAProxy, listening to two ports of 5672 and 15672.
+
+3. Install two Keepaliveds, one master and one backup. Two Keepalives preempt a virtual internet protocol address. Whoever preempts this virtual internet protocol address, the application will connect to whom to execute the load on message queue.
+
+In this case, our Keepalived hangs a node, which has no effect, because backup will become master and preempt virtual internet protocol address. If HAProxy hangs up a node, there is no impact, and our virtual internet protocol address will automatically route the available HAProxy service. If RabbitMQ hangs a node, it has no effect, because HAProxy will automatically load to the available node.
