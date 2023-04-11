@@ -475,6 +475,8 @@ We should need such a component:
 
 This protocol is called VRRP (Virtual Router Redundancy Protocol), and this component is `Keepalived`, which has the functions of Load Balance and High Availability.
 
+### Build RabbitMQ High Availability Cluster Based on HAProxy + KeepAlived
+
 ![Load-balanced RabbitMQ Cluster Architecture](https://user-images.githubusercontent.com/29953421/230944623-af7e193a-c31d-434f-86d7-c3bb0629b4ce.png)
 
 1. We have planned two memory nodes and one disk node. All nodes synchronize data through mirrored queues. Memory nodes are used for application access, and disk nodes are used to persist data.
@@ -484,3 +486,43 @@ This protocol is called VRRP (Virtual Router Redundancy Protocol), and this comp
 3. Install two Keepaliveds, one master and one backup. Two Keepalives preempt a virtual internet protocol address. Whoever preempts this virtual internet protocol address, the application will connect to whom to execute the load on message queue.
 
 In this case, our Keepalived hangs a node, which has no effect, because backup will become master and preempt virtual internet protocol address. If HAProxy hangs up a node, there is no impact, and our virtual internet protocol address will automatically route the available HAProxy service. If RabbitMQ hangs a node, it has no effect, because HAProxy will automatically load to the available node.
+
+## Summary
+
+### Message storage and Timed Tasks
+
+Storing the messages that need to be sent in the database can realize the traceability and repeat control of the messages, which needs to be realized with timing tasks.
+
+1. Register the message to be sent in the message table.
+2. The scheduled task scans once a minute or half a minute, sends unsent messages to the MQ server, and modifies the status to sent.
+3. If the message needs to be resent, just change the status of the specified message to unsent.
+
+### Operation and Maintenance Monitoring
+
+Although RabbitMQ provides a simple management interface, if there are some customized monitoring requirements for system performance, high availability and other parameters, we need to implement monitoring in other ways.
+
+Main concerns:
+
+* Disk.
+* Memory.
+* Number of connections.
+
+![Zabbix](https://user-images.githubusercontent.com/29953421/231116652-270b364d-bea6-42c2-b3d0-0c8be0ccae72.png)
+
+### Log Trace
+
+RabbitMQ can use the [Firehose](https://www.rabbitmq.com/firehose.html) function to record the inflow and outflow of messages for debugging and troubleshooting.
+
+It is implemented by creating a TOPIC type switch (amq.rabbitmq.trace), and sending the message sent by the producer to the Broker or the message sent by the Broker to the consumer to the default switch.
+
+In addition, RabbitMQ also provides a GUI version of Firehose, which is the Tracing plug-in.
+
+After the Tracing plug-in is enabled, there will be an additional Tracing tab on the right side of the management interface, and corresponding policies can be added. RabbitMQ also provides other plugins to enhance functionality.
+
+### How to Reduce the Number of Connections
+
+In the case of sending large batches of messages, creating and releasing connections still has a lot of overhead. We can agree with the receiver on the format of batch messages, such as supporting the format of JSON arrays. By merging message content, the connection between producers/consumers and Broker can be reduced.
+
+For example, after the event, if you want to offline all products, import the template through Excel, usually tens of thousands to hundreds of thousands of unbound data, and the efficiency of merging and sending is higher.
+
+It is recommended that a single message should not exceed 4MB (4096KB), and the number of messages sent at one time should be reasonably controlled.
