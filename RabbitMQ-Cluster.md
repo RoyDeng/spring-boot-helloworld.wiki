@@ -52,7 +52,7 @@ Whether the producer sends a message or the consumer receives a message, a conne
 
 ### Channel
 
-If all producers send messages and consumers receive messages, they directly create and release TCP long connections, which will definitely cause a lot of performance loss for Broker, because TCP connections are very precious resources, and creation and release also require time consuming. Therefore, the concept of channel is introduced in AMQP, which is a virtual connection. We translate it into channel, or message channel. In this way, we can create and release Channels in the maintained TCP long-term connection, which greatly reduces resource consumption. Another thing to note is that Channel is the most important programming interface in RabbitMQ's native API, which means that we define switches, queues, and binding relationships, send messages and consume messages, and call methods on the interface.
+If all producers send messages and consumers receive messages, they directly create and release TCP long connections, which will definitely cause a lot of performance loss for Broker, because TCP connections are very precious resources, and creation and release also require time consuming. Therefore, the concept of channel is introduced in AMQP, which is a virtual connection. We translate it into channel, or message channel. In this way, we can create and release Channels in the maintained TCP long-term connection, which greatly reduces resource consumption. Another thing to note is that Channel is the most important programming interface in RabbitMQ's native API, which means that we define exchanges, queues, and binding relationships, send messages and consume messages, and call methods on the interface.
 
 ### Queue
 
@@ -68,27 +68,27 @@ Due to the `FIFO` feature of the queue, the message will be deleted from the dat
 
 In RabbitMQ, messages are never sent directly to queues. Because the concept of exchange (Exchange) is introduced in AMQP to realize flexible routing of messages.
 
-A switch is a list of bindings used to find matching bindings.
+A exchange is a list of bindings used to find matching bindings.
 
-The queue uses the binding key (Binding Key) to establish a binding relationship with the exchange. The message sent by the producer needs to carry the routing key (Routing Key). When the switch receives the message, it will decide which queues to route the message to according to the binding list it saves.
+The queue uses the binding key (Binding Key) to establish a binding relationship with the exchange. The message sent by the producer needs to carry the routing key (Routing Key). When the exchange receives the message, it will decide which queues to route the message to according to the binding list it saves.
 
 ```
-Note: Switches and queues, queues and consumers are all in a many-to-many relationship.
+Note: exchanges and queues, queues and consumers are all in a many-to-many relationship.
 ```
 
 ### Virtual Host
 
-Each of our systems that need to implement RabbitMQ-based asynchronous communication needs to create switches, queues, and their binding relationships on the server. What if a certain business system does not want to mix a system with others? Purchase another hardware server and install a RabbitMQ service separately? This method is too costly. What about installing multiple RabbitMQ services on the same hardware server? For example, run another 5673 port? It is not necessary, because RabbitMQ provides a virtual host virtual host.
+Each of our systems that need to implement RabbitMQ-based asynchronous communication needs to create exchanges, queues, and their binding relationships on the server. What if a certain business system does not want to mix a system with others? Purchase another hardware server and install a RabbitMQ service separately? This method is too costly. What about installing multiple RabbitMQ services on the same hardware server? For example, run another 5673 port? It is not necessary, because RabbitMQ provides a virtual host virtual host.
 
 In addition to improving the utilization of hardware resources, virtual host can also realize resource isolation and authority control. Its function is similar to namespace and package in programming language. Different virtual hosts can have Exchange and Queue with the same name, and they are completely transparent.
 
-At this time, we can create different users for different business systems, and then assign virtual host permissions to these users. For example, assign the virtual host permission of the wind control system to the user of the wind control system, and this user can access the switches and queues inside. Assign all virtual host privileges to the super administrator.
+At this time, we can create different users for different business systems, and then assign virtual host permissions to these users. For example, assign the virtual host permission of the wind control system to the user of the wind control system, and this user can access the exchanges and queues inside. Assign all virtual host privileges to the super administrator.
 
 ## Exchange Types
 
 ### Direct Exchange
 
-A queue is bound to a direct-connected switch, and an exact binding key needs to be specified.
+A queue is bound to a direct-connected exchanges, and an exact binding key needs to be specified.
 
 When the producer sends a message, it will carry a routing key. Only when the routing key exactly matches one of the binding keys, the message will be routed from the exchange to the queue that satisfies the routing relationship.
 
@@ -110,12 +110,17 @@ When an exchange of topic type is bound to a queue, it is not necessary to speci
 
 ![Fanout Exchange](https://user-images.githubusercontent.com/29953421/230730278-7ba659b9-0b20-40c9-8ece-4818514b3029.png)
 
-
 ### Headers Exchange
 
+It is similar to a topic exchange, but unlike a topic exchange whose routing is based on a routing key, a head exchange's routing value is based on the message's header data. A topic exchange has routing keys that are only strings, while a header exchange can be integers and hashes.
 
+The matching rules (x-match) are divided into `all` and `any`. all means that all key-value pairs must match, and any means that only one key-value pair must match. Its default matching rule (x-match) is any.
+
+For the header RabbitMQ exchange type, `amq.headers` is the default topic exchange that AMQP brokers must supply.
 
 ![Headers Exchange](https://user-images.githubusercontent.com/29953421/230734085-9bc12f68-9882-49c9-acc8-0fbd02631fe9.png)
+
+It is commonly used for multicast routing. For example, news updates involving categories or tags.
 
 ### Default Exchange
 
@@ -129,7 +134,7 @@ For example, put the sent email into the message queue, and then the mail servic
 
 Messages can become Dead Letters in some cases.
 
-A dead letter exchange can be specified when the queue is created. The queue bound to the dead letter switch is called a dead letter queue. dead letter exchange is actually an ordinary switch, and dead letter queue is also an ordinary queue.
+A dead letter exchange can be specified when the queue is created. The queue bound to the dead letter exchange is called a dead letter queue. dead letter exchange is actually an ordinary exchange, and dead letter queue is also an ordinary queue.
 
 ![Dead Letter Exchange](https://user-images.githubusercontent.com/29953421/231221425-20befaec-2ab8-4ce7-b029-007d502f29ee.png)
 
@@ -184,6 +189,8 @@ public Binding bindingDead(@Qualifier("deatLetterQueue") Queue queue,@Qualifier(
 
 3. The final consumer monitors the dead letter queue.
 4. The producer sends a message.
+
+
 
 ## More
 
@@ -272,11 +279,101 @@ Spring Boot configuration:
 spring.rabbitmq.listener.simple.prefetch=2
 ```
 
+## Reliable Delivery of Messages
+
+![Send and receive messages in RabbitMQ](https://user-images.githubusercontent.com/29953421/231473451-547926cd-6069-44d8-ae0b-a4edfcb90a96.png)
+
+1. Messages are sent from Producers to broker: After the producer sends the message to the Broker, how can he know whether his message has been successfully received by the Broker?
+2. Messages are routed from exchange to queue: Exchange is a list of bindings, what happens if a message cannot be routed to the correct queue? How should it be handled?
+3. Messages are stored in queue: The queue is an independently running service with its own database (Mnesia), which is actually used to store messages. If there is no consumer to consume, the message must always be stored in the queue. If there is a problem with the queue, the message will definitely be lost. How to ensure that messages are stored stably in the queue?
+4. Consumers subscribe to queue and consume messages: What is the characteristic of the queue? FIFO. The messages in the queue are delivered one by one, that is to say, only after the last message is received by the consumer, can this message be deleted from the database and continue to deliver the next message. So the question is, how does the broker know that the consumer has received the message?
+
+### Messages Sent to RabbitMQ Server
+
+When the producer sends a message to the broker, it may fail to send the message due to network or broker problems, and the producer cannot be sure whether the broker has received it correctly.
+
+Two server confirmation mechanisms are provided in RabbitMQ, that is, when the producer sends a message to the RabbitMQ server, the server will return a response in some way. As long as the producer receives this response, it will know that the message has been sent successfully. up.
+
+#### Transaction
+
+We set the channel to transaction mode through a `channel.txSelect()` method, and then we can publish messages to RabbitMQ. If the `channel.txCommit()` method is called successfully, it means that the transaction commits successfully, and the message must have reached RabbitMQ middle.
+
+If an exception is thrown due to RabbitMQ abnormal crash or other reasons before the transaction is committed, we can capture it at this time, and then implement the transaction rollback by executing the `channel.txRollback()` method.
+
+![Transaction](https://user-images.githubusercontent.com/29953421/231472202-5434252d-1e89-4d34-9904-cfbe516888ef.png)
+
+In the transaction mode, only after receiving the `Commit-OK` command from the server can the commit be successful. Therefore, the problem of producer and server confirmation can be solved. But the transaction mode has a disadvantage, it is blocking, a message has not been sent, and the next message cannot be sent, it will drain the performance of the RabbitMQ server. Therefore, it is not recommended to use it in a production environment.
+
+In SpringBoot:
+
+```java
+rabbitTemplate.setChannelTransacted(true);
+```
+
+#### Confirm
+
+##### Common
+
+On the producer side, set the channel to Confirm mode by calling the `channel.confirmSelect()`, and then send the message. Once the message is delivered to all matching queues, RabbitMQ will send a confirmation (Basic.Ack) to the producer, that is, call `channel.waitForConfirms()` to return true, so that the producer knows that the message has been received by the server.
+
+This method of sending 1 confirmation and 1 message is not very efficient.
+
+##### Batch
+
+After enabling the confirm mode, send a batch of messages first. As long as the `channel.waitForConfirmsOrDie()` does not throw an exception, it means that the message has been received by the server.
+
+The batch method is more efficient than the single method, but there are two problems. The first is the determination of the batch quantity. For different businesses, how many messages are sent for confirmation? The number is too small, and the efficiency cannot be improved. If the number is large, it will bring another problem. For example, we only confirm once after sending 1000 messages. If the first 999 messages are received by the server, and if the 1000th message is rejected, then all previous messages must be resend.
+
+##### Asynchronous
+
+Need to add a ConfirmListener, and use a SortedSet to maintain unconfirmed messages.
+The Confirm mode is enabled on the Channel, because the RabbitTemplate encapsulates the Channel, which is called ConfirmCallback.
+
+```java
+rabbitTemplate.setConfirmCallback((correlationData, ack, cause) -> {
+    if (!ack) {
+        System.out.println("Failed to send message: " + cause);
+        throw new RuntimeException("Send exception: " + cause);
+    }
+});
+```
+
+### Messages are Routed from Exchange to Queue
+
+Under what circumstances would a message not be routed to the correct queue? Maybe because the routing key was wrong, or the queue didn't exist.
+
+We have two ways to deal with messages that cannot be routed, one is to let the server resend to the producer, and the other is to let the exchange route to another backup exchange.
+
+* The way of posting messages: use mandatory parameters and ReturnListener.
+
+```java
+rabbitTemplate.setMandatory(true);
+rabbitTemplate.setReturnsCallback(returned -> {
+    System.out.println("replyCode: " + returned.getReplyCode());
+    System.out.println("replyText: " + returned.getReplyText());
+    System.out.println("exchange: " + returned.getExchange());
+    System.out.println("routingKey: " + returned.getRoutingKey());
+});
+```
+
+* The way messages are routed to the backup exchange: When creating the exchange, specify the backup exchange from the properties.
+
+```java
+Map<String,Object> arguments = new HashMap<String,Object>();
+// Backup exchange for the specified exchange.
+arguments.put("alternate-exchange","ALTERNATE_EXCHANGE");
+channel.exchangeDeclare("TEST_EXCHANGE","topic", false, false, false, arguments);
+```
+
+```
+Queues can specify dead-letter exchange; exchanges can specify backup exchange.
+```
+
 ### Messages are Stored in Queue
 
 Queues persist in the database as long as there are no consumers.
 
-If RabbitMQ's service or hardware fails, such as system downtime, restart, shutdown, etc., it may cause the loss of messages in memory, so we need to save the message itself and metadata (queues, switches, bindings) to disk.
+If RabbitMQ's service or hardware fails, such as system downtime, restart, shutdown, etc., it may cause the loss of messages in memory, so we need to save the message itself and metadata (queues, exchanges, bindings) to disk.
 
 How to solve:
 
@@ -290,7 +387,7 @@ public Queue Queue() {
 }
 ```
 
-#### Switch Persistence
+#### Exchange Persistence
 
 ```java
 @Bean("Exchange")
@@ -311,7 +408,7 @@ rabbitTemplate.send("TEST_EXCHANGE", "gupao.test", message);
 
 #### Cluster
 
-If there is only one RabbitMQ node, even if the switch, queue, and messages are persisted, if the service crashes or the hardware fails, the RabbitMQ service will be unavailable. Therefore, in order to improve the availability of MQ services and ensure the transmission of messages, we need There are multiple RabbitMQ nodes.
+If there is only one RabbitMQ node, even if the exchange, queue, and messages are persisted, if the service crashes or the hardware fails, the RabbitMQ service will be unavailable. Therefore, in order to improve the availability of MQ services and ensure the transmission of messages, we need There are multiple RabbitMQ nodes.
 
 ### Consumers Subscribe to Queue and Consume Messages
 
@@ -450,7 +547,7 @@ RabbitMQ authenticates through `/var/lib/rabbitmq/.erlang.cookie`, which needs t
 
 There are two types of nodes in the cluster:
 
-* Disk node: Put metadata (including queue name attribute, switch type name attribute, binding, virtual host) on disk.
+* Disk node: Put metadata (including queue name attribute, exchange type name attribute, binding, virtual host) on disk.
 * Memory Node: Put metadata in memory.
 
 ```
@@ -583,13 +680,15 @@ Main concerns:
 * Memory.
 * Number of connections.
 
+[[RabbitMQ monitoring and integration with Zabbix](https://www.zabbix.com/integrations/rabbitmq)](https://www.zabbix.com/integrations/rabbitmq#rabbitmq_agent)
+
 ![Zabbix](https://user-images.githubusercontent.com/29953421/231116652-270b364d-bea6-42c2-b3d0-0c8be0ccae72.png)
 
 ### Log Trace
 
 RabbitMQ can use the [Firehose](https://www.rabbitmq.com/firehose.html) function to record the inflow and outflow of messages for debugging and troubleshooting.
 
-It is implemented by creating a TOPIC type switch (amq.rabbitmq.trace), and sending the message sent by the producer to the Broker or the message sent by the Broker to the consumer to the default switch.
+It is implemented by creating a TOPIC type exchange (amq.rabbitmq.trace), and sending the message sent by the producer to the Broker or the message sent by the Broker to the consumer to the default exchange.
 
 In addition, RabbitMQ also provides a GUI version of Firehose, which is the Tracing plug-in.
 
