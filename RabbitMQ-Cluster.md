@@ -762,7 +762,7 @@ Main concerns:
 * Memory.
 * Number of connections.
 
-[[RabbitMQ monitoring and integration with Zabbix](https://www.zabbix.com/integrations/rabbitmq)](https://www.zabbix.com/integrations/rabbitmq#rabbitmq_agent)
+[RabbitMQ monitoring and integration with Zabbix](https://www.zabbix.com/integrations/rabbitmq)
 
 ![Zabbix](https://user-images.githubusercontent.com/29953421/231116652-270b364d-bea6-42c2-b3d0-0c8be0ccae72.png)
 
