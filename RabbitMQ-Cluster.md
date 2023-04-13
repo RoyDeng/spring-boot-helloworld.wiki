@@ -475,12 +475,25 @@ So, these are two ways for the producer to finally determine whether the consume
 
 1. Call the producer API For example: after the bill of lading system sends a broken screensaver message to other systems, other systems must call the API provided by the bill of lading system to modify the status of the data in the bill of lading system after processing the message. As long as the API is not called and the data status is not modified, the bill of lading system will consider that the downstream system has not received this message.
 
-2. Send a response message to the producer.
+2. Send response messages to the producer.
 
-
+![Send response messages to the producer](https://user-images.githubusercontent.com/29953421/231765570-40054ac3-5a4c-45c7-ac3c-05c8d10b07cb.png)
 
 #### Compensation Mechanism
 
+What if the producer's API is not called and no response message from the consumer is received?
+
+Don't worry, it may be that the consumer processing time is too long or the network timed out.
+
+A timeout period should be agreed between the producer and the consumer, such as 5 minutes. For messages that do not receive a response beyond this time, a timing retransmission mechanism can be set, but the sending interval and the number of times of control must be sent, such as every 2 minutes 1 time, and resend up to 3 times, otherwise it will cause message accumulation.
+
+Resending can be achieved through message storage and scheduled tasks. Do we send exactly the same message?
+
+The system running on the ATM machine is called C terminal (ATMC), and the front-end system is called P terminal (ATMC). It receives ATMC messages and forwards them to the card system or core system.
+
+1. If the customer deposits, but does not receive a response from the core system, and does not know whether the account has been successfully booked, the deposit confirmation message will be sent at most once, because the money has already been swallowed, so it must be successful;
+
+2. If the customer withdraws money and ATMC does not get a response, it will send up to 5 deposit reversal messages. Because there is no money spit, it is guaranteed to fail.
 
 #### Message Idempotency
 
@@ -490,14 +503,21 @@ Therefore, in order to avoid repeated processing of the same message, certain me
 
 How to avoid repeated consumption of messages?
 
-Duplicate messages can occur for two reasons:
+Duplicate messages can occur for following reasons:
 
-The problem of the producer is that link 1 repeatedly sends messages. For example, when the Confirm mode is turned on but no confirmation is received, the consumer repeatedly delivers.
-There was a problem in link 4, because the consumer did not send ACK or other reasons, the message was delivered repeatedly.
-Producer code or network problem. For messages that are sent repeatedly, a unique business ID can be generated for each message, and repeated control can be done through logs or message storage.
+* The problem of the producer is that link 1 repeatedly sends messages. For example, when the confirm mode is turned on but no confirmation is received, the consumer repeatedly delivers.
+* There was a problem in link 4, because the consumer did not send ACK or other reasons, the message was delivered repeatedly.
+* Producer code or network problem. For messages that are sent repeatedly, a unique business ID can be generated for each message, and repeated control can be done through logs or message storage.
 
 #### Eventually Consistent
 
+If the consumer is indeed down, or there is a bug in the code that makes it impossible to consume normally, and after we try to resend it many times, the message is not processed in the end, what should we do?
+
+For example, in the deposit scenario, the customer’s money has been swallowed, but the balance has not increased. At this time, the bank has a long loan, how should it be handled? If the customer did not take the initiative to notify the bank, how did this problem be discovered? How did the bank finally handle this account? Do things evenly?
+
+In the financial system, there will be two-party reconciliation or multi-party reconciliation operations, usually after the end of one day's business and before the next day's business. We will agree on a standard, such as reconciliation between the ATM and the core system, which must be based on the core system. ATMC obtains the core reconciliation file, then parses it, registers it as data, and then compares it with the flow recorded by itself to find out whether the core has an ATM, or whether the ATM has a core, or has data on both sides but the amount is inconsistent.
+
+After reconciliation, we will rebalance the accounts manually. For example, if the withdrawal is recorded but the money is not dispensed, a correction will be made. If the banknotes are swallowed and not kept in the account, the money must be returned to the customer or an account will be made up.
 
 #### Order of Messages
 
@@ -568,7 +588,21 @@ Cluster configuration steps:
 2. Synchronize erlang.cookie.
 3. Join cluster.
 
-### Common Cluster
+### Normal Cluster
+
+In normal cluster, different nodes only synchronize metadata with each other.
+
+![Exchange and queue distribution in a cluster](https://user-images.githubusercontent.com/29953421/231491226-8716d65c-8461-4e07-a57c-4f6df571d2cb.png)
+
+Why not just copy the content (message) of the queue on all nodes?
+
+Mainly due to the consideration of the network overhead of storing and synchronizing data, if all nodes store the same data, the purpose of linearly increasing performance and storage capacity (heap machine) cannot be achieved.
+
+If the producer is connected to node 3, and the message needs to be routed to queue 1 through exchange A, the final message will still be forwarded to node 1 for storage, because the content of queue 1 is only on node 1.
+
+Similarly, if the consumer connection is node 2, to pull a message from queue 1, the message will be forwarded from node 1 to node 2. The other nodes act as a route, similar to pointers.
+
+Normal cluster mode cannot guarantee high availability of queues because queue contents are not replicated. If the node fails, the relevant queue will be unavailable, so we need other cluster modes.
 
 ### Mirrored Queues
 
@@ -662,6 +696,54 @@ In this case, our Keepalived hangs a node, which has no effect, because backup w
 
 ## Summary
 
+### Resource Management
+
+Is it created by the consumer or by the producer?
+
+Different projects send and receive messages to each other, how many virtual hosts and exchanges should be created?
+
+Exchanges and queues are actually created by operation and maintenance administrators as resources.
+
+### Configuration Files and Naming Conventions
+
+1. The naming of metadata is concentrated in the properties file. If there are multiple systems, multiple profiles can be configured.
+
+2. Name reflects the type of metadata.
+
+
+* Virtual Machine Name
+
+    ```
+    []_VHOST
+    ```
+* Exchange Name
+
+    ```
+    []_EXCHANGE
+    ```
+
+* Queue name
+
+    ```
+    []_QUEUE
+    ```
+
+3. Naming reflects the source and destination of data.
+
+For example, the exchange from the sales system to the product system.
+
+```
+SALE_TO_PRODUCT_EXCHANGE
+```
+
+### Encapsulation
+
+Template can be further encapsulated in the project to simplify the sending of messages.
+
+For example, if the switch and the routing key are fixed, only one parameter is needed after encapsulation, that is, the message content.
+
+In addition, if you want to migrate different message queues smoothly, you can also do another layer of simple encapsulation.
+
 ### Message storage and Timed Tasks
 
 Storing the messages that need to be sent in the database can realize the traceability and repeat control of the messages, which needs to be realized with timing tasks.
@@ -701,3 +783,27 @@ In the case of sending large batches of messages, creating and releasing connect
 For example, after the event, if you want to offline all products, import the template through Excel, usually tens of thousands to hundreds of thousands of unbound data, and the efficiency of merging and sending is higher.
 
 It is recommended that a single message should not exceed 4MB (4096KB), and the number of messages sent at one time should be reasonably controlled.
+
+### Polling Distribution
+
+In RabbitMQ, messages are sent by round-robin distribution by default. Specifically, it is to sequentially send messages to each consumer bound to the same queue. On average, each consumer gets the same number of messages.
+
+### Fair Distribution
+
+Sometimes the polling distribution strategy is not suitable for the actual business, which may cause some consumers to be very busy, but others are very idle.
+
+For example, in the following example, the number of dots in the message indicates the number of seconds of Sleep, and the more dots, the heavier the work.
+
+The odd messages sent by producer 1 are very heavy, and the even messages are easy, causing consumer 2 to be busy and consumer 3 to be easy.
+
+![Fair Distribution 1](https://user-images.githubusercontent.com/29953421/231505302-d8e6ca3a-5582-4e4f-bad1-e53bdaa50a94.png)
+
+To avoid this extreme situation, we can set the prefetch value to 1. In this case, it is equivalent to telling RabbitMQ not to distribute new messages to him before the worker consumes a message, so that subsequent messages will be distributed to other idle workers.
+
+![Fair Distribution 2](https://user-images.githubusercontent.com/29953421/231505684-facba668-950a-4aa4-8295-1c66d9ec28c7.png)
+
+It can be seen that the consumers in window 2 and window 3 are assigned to tasks that take a long time.
+
+```
+This operation is easy to make the RabbitMQ queue full, and a suitable monitoring mechanism is required to monitor the number of messages.
+```
