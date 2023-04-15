@@ -90,9 +90,8 @@ yJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4g
 
 The JWT header carries two pieces of information:
 
-# Claim type, here is JWT.
-# The algorithm for declaring encryption usually uses HMAC SHA256 directly.
-
+* Claim type, here is JWT.
+* The algorithm for declaring encryption usually uses HMAC SHA256 directly.
 
 The algorithm used for verification and signature in JWT can be selected from the following:
 
