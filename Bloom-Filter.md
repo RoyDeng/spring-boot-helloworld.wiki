@@ -13,7 +13,7 @@ It has the following disadvantages:
 * The classic Bloom filter container has a fixed size (fixed-size), and cannot dynamically adjust the storage space.
 * It can give false positive answers: returns are present when they don't, and the error rises with larger numbers.
 * It does not store member data itself, and requires an additional data storage solution.
-* It can only add members, but not remove members (resolved by transforming).
+* It can only add members, but not remove members (resolved by [deformation](#Deformation)).
 * If the input data set itself is discrete and close to random access, CPU cache cannot be fully utilized.
 * On top of that, it is not conducive to external storage devices that extend beyond memory because of random access.
 
@@ -162,12 +162,12 @@ As for the space complexity, since the bit array of m bits must be configured in
 
 The classic is easy to implement and lasts for a long time, but there is still a lot of room for improvement:
 
-* Data locality is not good enough: the underlying storage of Bloom filter is random access of bit array, which is not in line with the cache line usage posture of modern CPU architecture. The Cloudflare tech blog post When Bloom filters don’t bloom brings up this issue in a humorous way and is worth a read.
+* Data locality is not good enough: the underlying storage of Bloom filter is [random access](https://en.wikipedia.org/wiki/Random_access) of bit array, which is not in line with the cache line usage posture of modern CPU architecture. The Cloudflare tech blog post [When Bloom filters don’t bloom](https://blog.cloudflare.com/when-bloom-filters-dont-bloom/) brings up this issue in a humorous way and is worth a read.
 * Too many times of hashing: each new query operation of Bloom filter requires hashing k times, even if double hashing is used, it still needs to be hashed twice, which is more than other similar data structures.
 * The size of the bit array is fixed: the size of the Bloom filter container is fixed. After giving you the expected number of elements, the storage space cannot be dynamically adjusted.
 * Higher bits per entry: In terms of data structures with similar functions, in order to maintain a certain false positive probability in terms of space utilization, the Bloom filter requires a relatively high number of bits per element, requiring 1.44log21ϵ bits.
 
-Here are several filters that try to solve the above problems, and you can also go to Wikipedia to see other introductions of more variants.
+Here are several filters that try to solve the above problems, and you can also go to [Wikipedia](https://en.wikipedia.org/wiki/Bloom_filter#Extensions_and_applications) to see other introductions of more variants.
 
 ## [Counting Bloom Filter](https://en.wikipedia.org/wiki/Counting_Bloom_filter)
 
