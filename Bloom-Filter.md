@@ -2,6 +2,8 @@
 
 Bloom filter is a probabilistic data structure, similar to a set. It is often used to quickly verify whether a member "may exist" or "absolutely does not exist" in the container, that is, there may be false positives, but there will never be false negatives.
 
+![Bloom Filter](https://user-images.githubusercontent.com/29953421/232785522-670e809a-4e2f-4162-a696-e8a7f7399e01.png)
+
 Its advantages are:
 
 * Similar to sets, the existence of members can be verified in O(1) time complexity while requiring relatively little storage space.
@@ -69,6 +71,55 @@ The answer is yes. This "[Less Hashing, Same Performance: Building a Better Bloo
 gi(x)=h1(x)+ih2(x)
 ```
 
+## Insert an Item
+
+![Empty Bloom Filter](https://user-images.githubusercontent.com/29953421/232826394-1983b89f-da7e-420d-a1f1-c86feb265406.png)
+
+In order to add an element, we need to pass it through k hash functions. Bits are set at the index of the hashes in array. For example, we want to add the word "coding". After passing it through three hash functions, we get the following results.
+
+* h1("coding") = 125
+* h2("coding") = 67
+* h3("coding") = 19
+
+![Inserting an item to the bloom filter](https://user-images.githubusercontent.com/29953421/232817104-ee349a7c-2e4c-466e-9dc7-603ca487b624.png)
+
+## Testing Membership of an Item
+
+If we want to test the membership of an element, we need to pass it through same hash functions. If bits are already set for all these indexes, then this element might exist in the set. However, even if one index is not set, we are sure that this element is not present in the set.
+
+![Testing membership of an item in Bloom filter1](https://user-images.githubusercontent.com/29953421/232820357-d89beced-4322-4e2b-916f-599ac9c3e195.png)
+
+Let’s say we want to check the membership of "cat" in our set. Furthermore, we have already added two elements, "coding" and "music", to our set.
+
+* Coding has the hash output {125, 67, 19} from the three hash functions, and as discussed above, the indexes {5, 7, 9} are set to 1.
+* Music has the hash output {290, 145, 2} and the indexes {0, 2, 5} are set to 1.
+
+![Testing membership of an item in Bloom filter2](https://user-images.githubusercontent.com/29953421/232821585-1b9330f0-151a-499e-9a75-9ac3063c7b00.png)
+
+We pass "cat" through the same hash functions and get the following results.
+
+* h1("cat") = 233
+* h2("cat") = 155
+* h3("cat") = 9
+
+So we check if the indexes {3, 5, 9} are all set to 1. As we can see, even though indexes 5 and 9 are set to 1, 3 is not. Thus we can conclude with 100% certainty that “cat” is not present in the set.
+
+Now let’s say we want to check existence of “gaming” in our set. We pass it through same hash functions and get the following results.
+
+* h1("gaming") = 235
+* h2("gaming") = 60
+* h3("gaming") = 22
+
+We check if the indexes {0, 2, 5} are all set to 1. We can see that all of these indexes are set to 1. However, we know that “gaming” is not present in the set. So this is a false positive. Can we predict the probability of these false positives? Yes, and it is explained below.
+
+Let n = number of elements, m = length of the bloom filter, k = number of hash functions.
+
+Assume that the hash function selects each index with equal probability. The probability that a particular bit is not set to 1 by a specific hash function during the insertion of an element is 1-(1/m). If we pass this element through k hash functions, the probability that the bit is not set to 1 by any of the hash functions is (1 -(1/m))^k. After inserting inserted n elements, the probability that a particular bit is still 0 is (1 -(1/m))^(kn). Therefore the probability that it is one is 1 - (1 -(1/m))^(kn).
+
+Here we want to test the membership of an element in the set. So each of the k array positions computed by the hash functions is 1 with a probability 1 -(1- (1/m))^(kn). The probability of all of them being 1, which would result in a false positive, is (1 -(1 -(1/m))^(kn))^k. This is also known as the error rate.
+
+As we can see, if m tends to infinity, the error rate tends to zero. Another way to avoid a high false-positive rate is to use multiple hash functions.
+
 # Implementation
 
 Create a BitSet of m bits, first initialize all bits to 0, and then choose k different hash functions. The hash result of the i-th hash function on the string str is recorded as h(i, str), and the range of h(i, str) is 0 to m-1.
@@ -135,6 +186,10 @@ public class BloomFilter {
     }
 }
 ```
+
+# Visualization
+
+![Visualization](https://user-images.githubusercontent.com/29953421/232826690-35d59596-2808-41e5-905e-8e61bb6c5f9b.png)
 
 # Efficacy
 
