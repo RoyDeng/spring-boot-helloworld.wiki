@@ -138,15 +138,176 @@ It is very common for the race conditions to go unnoticed during testing even af
 
 ### synchronized
 
+To avoid thread interference, Java provides a very easy solution for us, i.e. using the keyword synchronized in the method signature. Using this keyword requires each thread to get the 'Intrinsic Locks' before executing the method. This basically forces multiple threads to access the method one by one instead of executing it at the same time.
+
 ![Synchronized](https://user-images.githubusercontent.com/29953421/233107076-2b078ec2-3b03-45a3-b69b-771222c12253.png)
+
+```java
+// Only one thread can execute at a time. 
+// sync_object is a reference to an object whose lock associates with the monitor. 
+// The code is said to be synchronized on the monitor object.
+synchronized(sync_object)
+{
+   // Access shared variables and other
+   // shared resources
+}
+```
+
+While it provides a certain basic synchronization, the synchronized keyword is quite rigid in its use. For example, a thread can take a lock only once. Synchronized blocks don’t offer any mechanism of a waiting queue and after the exit of one thread, any thread can take the lock. This could lead to starvation of resources for some other thread for a very long period of time. 
 
 ### ReentrantLock
 
+```java
+Lock lock = new ReentrantLock();
+
+// locked
+lock.lock();
+
+try {
+  // thread task
+} catch (Exception e) {
+  e.printStackTrace();
+} finally {
+  // release lock
+  lock.unlock();
+}
+```
+
+The bottom layer of ReentrantLock and ReentrantReadWriteLock is implemented based on AQS (AbstractQueuedSynchronizer).
+
+AQS (AbstractQueuedSynchronizer), abstract queue synchronizer. ReentrantLock contains AQS objects inside, and AQS is the key core component of ReentrantLock to realize locking and releasing locks.
+
+![ReentrantLock](https://user-images.githubusercontent.com/29953421/233436828-a5b8fd81-6cfb-4e1c-8fd8-1f2bd08d8232.png)
+
+AQS queue synchronizer three elements:
+
+* CAS uses this to compete for lock resources.
+* LockSurpport.park/unpark thread blocking and release.
+* CLH doubly linked list stores blocked threads.
+
 #### AQS
+
+It is a lock mechanism other than the synchronized keyword that comes with java. This class is in the `java.util.concurrent.locks` package.
+
+If the requested shared resource is idle, set the thread currently requesting the resource as an effective worker thread, and set the shared resource to a locked state. If the requested shared resource is occupied, then a set of thread blocking waiting and being locked The mechanism of lock allocation when waking up, this mechanism AQS is implemented with CLH queue lock, that is, threads that cannot acquire the lock temporarily will be added to the queue.
+
+To put it simply, AQS is based on the CLH queue, and the shared variable state is modified with volatile. The thread changes the state symbol through CAS. If it succeeds, it will acquire the lock successfully. If it fails, it will enter the waiting queue and wait to be woken up.
+
+* The CLH (Craig, Landin, and Hagersten) queue is a virtual two-way queue. In a virtual two-way queue, there is no queue instance, but only the association relationship between nodes.
+* AQS encapsulates each thread requesting shared resources into a node of a CLH lock queue to realize lock allocation.
+
+![CLH](https://user-images.githubusercontent.com/29953421/233325723-dfb5316f-1c1f-4de4-bc7c-049ac6d943eb.png)
+
+AQS maintains a volatile int state and a FIFO thread waiting queue. When multiple threads compete for resources and are blocked, they will enter this queue.
+
+State is a shared resource, and its access methods are as follows:
+
+* getState()
+* setState()
+* compareAndSetState()
+
+AQS nodes are modified by volatile, head and tail, which are the head and tail of the linked list.
+
+```java
+// Head of the waiting queue, lazily initialized.
+private transient volatile Node head;
+
+// Tail of the waiting queue, lazily initialized.
+private transient volatile Node tail;
+```
 
 ![AQS](https://user-images.githubusercontent.com/29953421/233238002-1951da1b-fb5c-4d04-a97c-372ded75bf75.png)
 
-####
+AQS is a spin lock: when waiting to wake up, it often uses the spin `while(!cas())` method to keep trying to acquire the lock until it is successfully acquired by other threads.
+
+The locks that implement AQS include: spin locks, mutex locks, read locks, write locks, conditional yields, semaphores, and fences are all derivatives of AQS.
+
+#### Principle of Lock Mechanism
+
+Inside of AQS:
+
+* State: The type is an integer, initially 0. Represents the locked state.
+* Key Variable: record the thread that currently acquires the lock, the initial value is null.
+
+![ReentrantLock1](https://user-images.githubusercontent.com/29953421/233416418-b7e4835e-c43f-4626-9c36-ec62add26a25.png)
+
+Initially, thread A calls the lock method of RentrantLock to try to lock. The process of locking is to use CAS to change the state from 0 to 1. At this time, thread A successfully acquires the lock. After thread A successfully locks, the locking thread is set to itself.
+
+![ReentrantLock2](https://user-images.githubusercontent.com/29953421/233433181-977c9aa7-7df4-40ee-bf54-f2b1f1c55866.png)
+
+##### Reentrant
+
+Thread A acquires the lock again, and judges whether the current locking thread is itself? If yes, the lock is successfully acquired again, and the state is incremented by 1.
+
+##### Mutex
+
+Thread B wants to acquire the lock, first determine whether the state is 0.
+
+* state = 0: Thread B try to acquire the lock.
+* state != 0: Thread B see if the thread holding the lock is itself, if not, enter the waiting queue
+After thread B waits for thread A to release the lock, it tries to acquire it again.
+
+There is a waiting queue in AQS, which stores threads that fail to acquire locks.
+
+![RentrantLock3](https://user-images.githubusercontent.com/29953421/233430684-89f0fa22-1bcf-4307-9ee2-5360edca54d3.png)
+
+##### Release Lock
+
+The state variable is reduced by one, and when it is 0, the lock is completely released, and the resource is no longer held until the locking thread is nul.
+
+Next, wake up thread B from the peer in the waiting queue and try to lock again.
+
+Thread B repeats the above operations and acquires the lock successfully.
+
+![ReentrantLock4](https://user-images.githubusercontent.com/29953421/233431593-cb4f9c5a-0663-43f9-afe9-93c3ebda6911.png)
+
+##### Resource Sharing Method
+
+* Exclusive: Only one thread can execute.
+
+  * ReentrantLock
+
+* Shared: Multiple threads can execute at the same time.
+
+  * Semaphore
+  * CountDownLatch
+  * ReadWriteLock
+  * CyclicBarrier
+
+Different custom synchronizers contend for shared resources in different ways.
+
+##### Template Method Pattern
+
+The design of the synchronizer is based on the template method pattern. If you need to customize the synchronizer, the general method is as follows:
+
+* Users inherit AbstractQueuedSynchronizer and override specified methods.
+* Combine AQS in the implementation of a custom synchronization component and call its template methods, which in turn call methods overridden by the user. This is very different from the way we used to implement interfaces in the past. This is a classic application of the template method pattern.
+
+When the custom synchronizer is implemented, it only needs to implement the acquisition and release methods of the shared resource state. As for the maintenance of the specific thread waiting queue, AQS has already been implemented at the top level. When implementing a custom synchronizer, the following methods are mainly implemented:
+
+|      Method Name      |                                                                                         Description                                                                                        |
+|:---------------------:|:------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------:|
+| isHeldExclusively()   | Whether the thread is monopolizing resources. It is only necessary to implement it when `Condition` is used.                                                                               |
+| tryAcquire(int)       | Exclusive method. Attempts to fetch the resource, returning true on success and false on failure.                                                                                          |
+| tryRelease(int)       | Exclusive method. Attempts to release the resource, returning true on success and false on failure.                                                                                        |
+| tryAcquireShared(int) | Shared method. Try to fetch resources. A negative number indicates failure; 0 indicates success, but no resources are left; a positive number indicates success, with resources remaining. |
+| tryReleaseShared(int) | Shared method. Attempts to release the resource, if it is allowed to wake up the subsequent waiting node after release, it returns true, otherwise it returns false.                       |
+
+###### ReentrantLock as An Example
+
+The state is initialized to 0, which means the unlocked state. When A thread lock(), it will call tryAcquire() to exclusively lock and state+1. After that, other threads will fail when trying to tryAcquire again, until A thread unlock() to state =0, other threads have the opportunity to acquire the lock. Before A releases the lock, he can acquire the lock repeatedly (state accumulation), which is the concept of reentrancy.
+
+```
+How many times the lock is acquired must be released to ensure that the state can return to the zero state.
+```
+
+###### CountDownLatch as An Example
+
+CountDownLatch is used to make sure that a task waits for other threads before it starts.
+
+The task is divided into N sub-threads to execute, the state is initialized to N, and N threads are executed in parallel. After each thread is executed, `countDown()` once, and the state will be decremented by CAS. When all the N sub-threads are executed, state=0, the main calling thread will be `unpark()`, and the main calling thread will return from the `await()` function to continue the subsequent actions.
+
+Generally speaking, custom synchronizers are either exclusive methods or shared methods, and they only need to implement one of `tryAcquire-tryRelease` and `tryAcquireShared-tryReleaseShared`. But AQS also supports custom synchronizers to implement both exclusive and shared methods, such as ReentrantReadWriteLock.
 
 ## Deadlock
 
@@ -280,3 +441,29 @@ We can avoid dead lock condition by knowing its possibilities. It’s a very com
 * Avoid Nested Locks: This is the main reason for dead lock. Dead Lock mainly happens when we give locks to multiple threads. Avoid giving lock to multiple threads if we already have given to one.
 * Avoid Unnecessary Locks: We should have lock only those members which are required. Having lock on unnecessarily can lead to dead lock.
 * Using thread join: Dead lock condition appears when one thread is waiting other to finish. If this condition occurs we can use Thread.join with maximum time you think the execution will take.
+
+## Starvation
+
+Threads are also waiting for each other. But here waiting time is not infinite after some interval of time, waiting thread always gets the resources whatever is required to execute thread run() method.
+
+### Difference between Deadlock and Starvation:
+
+|    |                                      Deadlock                                      |                                   Starvation                                  |
+|:--:|:----------------------------------------------------------------------------------:|:-----------------------------------------------------------------------------:|
+| 1. |     All processes keep waiting for each other to complete and none get executed    | High priority processes keep executing and low priority processes are blocked |
+| 2. |                       Resources are blocked by the processes                       |         Resources are continuously utilized by high priority processes        |
+| 3. | Necessary conditions Mutual Exclusion, Hold and Wait, No preemption, Circular Wait |                    Priorities are assigned to the processes                   |
+| 4. |                             Also known as Circular wait                            |                            Also known as lived lock                           |
+| 5. |        It can be prevented by avoiding the necessary conditions for deadlock       |                          It can be prevented by Aging                         |
+
+## Livelock
+
+
+
+## Monitors in Process Synchronization
+
+Monitors are a higher-level synchronization construct that simplifies process synchronization by providing a high-level abstraction for data access and synchronization.
+
+Only one process can access the shared resource at any given time, and that processes waiting for the resource are suspended until it becomes available.
+
+![Monitor](https://user-images.githubusercontent.com/29953421/233449271-4f0a4f0f-4ec6-4689-adfd-59f7f8e6966a.png)
