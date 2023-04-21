@@ -16,6 +16,8 @@ Simply put, a thread is a sequence of instructions that the computer performs. I
 
 Note-Preemption refers to the action of stopping a task temporarily to continue it at a later time. So, in this case, the thread can be temporarily interrupted by the processor.
 
+![Interrupt](https://user-images.githubusercontent.com/29953421/233578395-940a40cb-1045-46a9-abde-de0bccd51e06.png)
+
 ### Priority
 
 Each thread has a priority. Priorities are represented by a number between 1 and 10. In most cases, the thread scheduler schedules the threads according to their priority (known as preemptive scheduling). But it is not guaranteed because it depends on JVM specification that which scheduling it chooses. Note that not only JVM a Java programmer can also assign the priorities of a thread explicitly in a Java program.
@@ -121,6 +123,92 @@ Multiprocessing breaks down processes into smaller routines that run independent
 
 Note-In the case of multicore processor systems like Intel i3, a processor core is allotted to a process.
 
+## Thread Communication
+
+It is common in multithreaded programming to require one thread to wait for another thread to take some action.
+
+![Life Cycle](https://user-images.githubusercontent.com/29953421/233574330-382660ae-1c79-42a3-b480-62f81f4a36dd.png)
+
+### wait()
+
+* wait(): The wait() method causes the current thread to wait indefinitely until another thread either invokes notify() for this object or notifyAll().
+* wait(long timeout): Using this method, we can specify a timeout after which a thread will be woken up automatically. A thread can be woken up before reaching the timeout using notify() or notifyAll().
+* wait(long timeout, int nanos): This is yet another signature providing the same functionality. The only difference here is that we can provide higher precision. The total timeout period (in nanoseconds) is calculated as 1_000_000*timeout + nanos.
+
+### notify() and notifyAll()
+
+* notify(): For all threads waiting on this object's monitor (by using any one of the wait() methods), the method notify() notifies any one of them to wake up arbitrarily. The choice of exactly which thread to wake is nondeterministic and depends upon the implementation. Since notify() wakes up a single random thread, we can use it to implement mutually exclusive locking where threads are doing similar tasks. But in most cases, it would be more viable to implement notifyAll().
+* notifyAll(): This method simply wakes all threads that are waiting on this object's monitor. The awakened threads will compete in the usual manner, like any other thread that is trying to synchronize on this object.
+
+### Example
+
+Let’s say a user wants to print some pages in the printer. So, we are creating two threads, one thread for printing the pages and another thread for adding the pages to the printer.
+If the number of papers in the printer is less than the number of entered inputs, then we will call the wait() method for the thread, meanwhile, another thread will add more pages in the printer and notify the current thread by notify() method.
+
+```java
+class Printer { 
+    // Initial 100 paper are set in Printer.
+    int noOfPaper = 100; 
+
+    // Synchronized the method for inter-thread communication .
+    synchronized void printingPages(int pages) { 
+        System.out.println("Printing the Pages"); 
+        for(int i = 0; i < 100; i++) {
+            // Printing Pages
+        }
+        
+        // If balance number of Papers are less than user input, then wait for addPages() synchronized method and printing will resume after that.
+        if (this.noOfPaper < pages) { 
+            System.out.println("Number of Papers in printer are less"); 
+            try { 
+                System.out.println("Waiting...");
+                wait(); 
+            } catch (Exception e) { 
+                
+            } 
+        } 
+        
+        System.out.println("After called notify() method number of Paper : " + this.noOfPaper); 
+        System.out.println("Printing process complete");
+         
+    } 
+
+    synchronized void addPages(int noOfPages) { 
+        // Adding more Papers in Printer.
+        this.noOfPaper += noOfPages; 
+        // After adding the paper in printer. Notify the Paused thread.
+        notify(); 
+    } 
+} 
+
+public class MainClass {
+    public static void main(String args[]) { 
+        Printer printer = new Printer(); 
+        // Create two new thread and start them simultaneously.
+        // First thread for print the pages.
+        new Thread() { 
+            @Override
+            public void run() { 
+                // User want to print 120 pages.
+                printer.printingPages(120); 
+            } 
+        }.start(); 
+        
+        // Second thread for Add pages in printer.
+        new Thread() { 
+            @Override
+            public void run() { 
+                // Add 100 more pages in Printer.
+                printer.addPages(100); 
+            } 
+        }.start(); 
+    } 
+} 
+```
+
+![Example](https://user-images.githubusercontent.com/29953421/233586908-8fb1fc93-3d4f-465c-8207-c3f410858434.png)
+
+
 ## Race Condition
 
 When two processes are competing with each other causing data corruption.
@@ -222,6 +310,8 @@ AQS is a spin lock: when waiting to wake up, it often uses the spin `while(!cas(
 
 The locks that implement AQS include: spin locks, mutex locks, read locks, write locks, conditional yields, semaphores, and fences are all derivatives of AQS.
 
+![Yield](https://user-images.githubusercontent.com/29953421/233582500-aefa8b68-5140-4a55-8ff6-6b3405a2443c.png)
+
 #### Principle of Lock Mechanism
 
 Inside of AQS:
@@ -308,6 +398,10 @@ CountDownLatch is used to make sure that a task waits for other threads before i
 The task is divided into N sub-threads to execute, the state is initialized to N, and N threads are executed in parallel. After each thread is executed, `countDown()` once, and the state will be decremented by CAS. When all the N sub-threads are executed, state=0, the main calling thread will be `unpark()`, and the main calling thread will return from the `await()` function to continue the subsequent actions.
 
 Generally speaking, custom synchronizers are either exclusive methods or shared methods, and they only need to implement one of `tryAcquire-tryRelease` and `tryAcquireShared-tryReleaseShared`. But AQS also supports custom synchronizers to implement both exclusive and shared methods, such as ReentrantReadWriteLock.
+
+### RxJava
+
+
 
 ## Deadlock
 
@@ -442,9 +536,87 @@ We can avoid dead lock condition by knowing its possibilities. It’s a very com
 * Avoid Unnecessary Locks: We should have lock only those members which are required. Having lock on unnecessarily can lead to dead lock.
 * Using thread join: Dead lock condition appears when one thread is waiting other to finish. If this condition occurs we can use Thread.join with maximum time you think the execution will take.
 
+![Join](https://user-images.githubusercontent.com/29953421/233576758-f4af9c7c-4186-43d0-8ddd-de611079ab80.png)
+
 ## Starvation
 
-Threads are also waiting for each other. But here waiting time is not infinite after some interval of time, waiting thread always gets the resources whatever is required to execute thread run() method.
+When high priority processes keep executing and low priority processes get blocked for indefinite time. In heavily loaded computer system, a steady stream of higher-priority processes can prevent a low-priority process from ever getting the CPU. In starvation resources are continuously utilized by high priority processes. Problem of starvation can be resolved using Aging. In Aging priority of long waiting processes is gradually increased.
+
+```java
+public class StarvationExample implements Runnable {
+  private final Object resource;
+  private final String message;
+  private final boolean fair;
+
+  public static void main(String[] args) {
+    boolean fair = false;
+    if (args != null && args.length >= 1 && args[0].equals("fair")) {
+      fair = true;
+    }
+
+    // Get the number of available CPUs, do twice as much threads.
+    final int cpus = Runtime.getRuntime().availableProcessors();
+    System.out.println("" + cpus + " available CPUs found");
+    final int runners = cpus * 2;
+    System.out.println("starting " + runners + " runners");
+
+    final Object resource = new Object();
+ 
+    // Create sample runners and start them.
+    for (int i = 1; i <= runners; i++) {
+      (new Thread(new StarvationExample(resource, String.valueOf(i), fair))).start();
+    }
+
+    // Suspend main thread.
+    synchronized (StarvationExample.class) {
+        try {
+          StarvationExample.class.wait();
+        } catch (InterruptedException ignored) {
+      }
+    }
+  }
+
+  public StarvationExample(Object resource, String message, boolean fair) {
+    this.resource = resource;
+    this.message = message;
+    this.fair = fair;
+  }
+
+  public void run() {
+    synchronized (this) {
+      for (;;) {
+        synchronized (resource) {
+          print(message);
+          try {
+            (fair ? resource : this).wait(100);
+          } catch (InterruptedException ignored) {
+          }
+        }
+      }
+    }
+  }
+
+  private static void print(String str) {
+    synchronized (System.out) {
+      System.out.print(str);
+      System.out.flush();
+    }
+  }
+}
+```
+
+### Aging
+
+It is a technique of gradually increasing the priority of processes that wait in the system for a long time. For example, if priority range from 127(low) to 0(high), we could increase the priority of a waiting process by 1 Every 15 minutes. Eventually, even a process with an initial priority of 127 would take no more than 32 hours for the priority 127 process to age to a priority-0 process.
+
+![Aging](https://user-images.githubusercontent.com/29953421/233558493-81c56647-3f08-4990-8ca5-513457a7d69e.png)
+
+Limitations of the aging technique are listed below:
+
+* Increased complexity: Aging requires additional overhead to periodically adjust the priorities of waiting processes, which can increase the overall complexity of the scheduling algorithm.
+* Overhead: Frequent priority adjustments may introduce additional overhead, which can reduce the overall efficiency of the scheduling algorithm.
+* Unpredictable behavior: Aging can lead to unpredictable behavior if the aging rate is not set appropriately. If the aging rate is too slow, it may take a long time for low-priority processes to receive the required resources. On the other hand, if the aging rate is too fast, it can cause high-priority processes to starve.
+* Unfairness: Aging can also be unfair to newly arrived processes as it prioritizes long waiting processes over new ones. This can lead to a situation where new processes are starved of resources while long waiting processes continue to receive them.
 
 ### Difference between Deadlock and Starvation:
 
@@ -458,7 +630,81 @@ Threads are also waiting for each other. But here waiting time is not infinite a
 
 ## Livelock
 
+When two or more processes continually repeat the same interaction in response to changes in the other processes without doing any useful work. These processes are not in the waiting state, and they are running concurrently. This is different from a deadlock because in a deadlock all processes are in the waiting state.
 
+![Livelock](https://user-images.githubusercontent.com/29953421/233556031-8fda7381-f013-422d-851e-036094ba448d.png)
+
+```java
+public class LivelockExample {
+
+    private Lock lock1 = new ReentrantLock(true);
+    private Lock lock2 = new ReentrantLock(true);
+
+    public static void main(String[] args) {
+        LivelockExample livelock = new LivelockExample();
+        new Thread(livelock::operation1, "T1").start();
+        new Thread(livelock::operation2, "T2").start();
+    }
+
+    public void operation1() {
+        while (true) {
+            tryLock(lock1, 50);
+            print("lock1 acquired, trying to acquire lock2.");
+            sleep(50);
+
+            if (tryLock(lock2)) {
+                print("lock2 acquired.");
+            } else {
+                print("cannot acquire lock2, releasing lock1.");
+                lock1.unlock();
+                continue;
+            }
+
+            print("executing first operation.");
+            break;
+        }
+        lock2.unlock();
+        lock1.unlock();
+    }
+
+    public void operation2() {
+        while (true) {
+            tryLock(lock2, 50);
+            print("lock2 acquired, trying to acquire lock1.");
+            sleep(50);
+
+            if (tryLock(lock1)) {
+                print("lock1 acquired.");
+            } else {
+                print("cannot acquire lock1, releasing lock2.");
+                lock2.unlock();
+                continue;
+            }
+
+            print("executing second operation.");
+            break;
+        }
+        lock1.unlock();
+        lock2.unlock();
+    }
+}
+```
+
+### What Leads to it
+
+When the total permitted process in a given system must be defined by the number of entries in the process table. As a result, process table slots should be known as Finite Resources. If a fork fails because of a full table, the fork program should wait a random time before attempting again.
+
+### How to Avoid it
+
+* If we have two threads that are repeatedly acquiring and releasing locks, resulting in livelock, we can design the code so that the threads retry acquiring the locks at random intervals. This will give the threads a fair chance to acquire the locks they need.
+
+* Another way to take care of the liveness problem in the messaging system example we've discussed earlier is to put failed messages in a separate queue (Dead Letter Queue) for further processing instead of putting them back in the same queue again.
+
+### Difference Between Deadlock, Starvation and Livelock
+
+* A deadlock is a situation that occurs in OS when any process enters in a waiting state because the demanded resource is being held by another waiting process.
+* A livelock, on the other hand, is almost similar to a deadlock, except that the states of the processes which are involved in a livelock always keep on changing to one another, none progressing.
+* So, Livelock is a unique case of resource starvation.
 
 ## Monitors in Process Synchronization
 
