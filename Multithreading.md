@@ -401,7 +401,50 @@ Generally speaking, custom synchronizers are either exclusive methods or shared 
 
 ### RxJava
 
+#### Serialize
 
+Depending on the scheduler used and the scheduler's configuration regarding thread-pool size, the operators (map, filter and similar) may be executed concurrently.
+
+To explicitly avoid parallel execution one may use the `serialize` operator above the thread-unsafe observer code.
+
+```java
+Observable.fromArray(1, 2, 3)
+  .subscribeOn(Schedulers.computation())
+  .serialize()
+  .map(i -> i * 2)
+  .subscribe(i -> System.err.println(i));
+```
+
+![Serialize](https://user-images.githubusercontent.com/29953421/233669143-cd9936fa-ba42-4d2d-8bdf-470175632d69.png)
+
+#### Merge
+
+The merge operator merges up to nine source streams into the final output, preserving order. There is no need to worry about race conditions, all events are “flattened” onto a single thread, including any exception and completion events.
+
+```java
+Observable<Integer> odds = Observable.just(1, 3, 5).subscribeOn(someScheduler);
+Observable<Integer> evens = Observable.just(2, 4, 6);
+
+Observable.merge(odds, evens)
+  .subscribe(new Subscriber<Integer>() {
+    @Override
+    public void onNext(Integer item) {
+      System.out.println("Next: " + item);
+    }
+
+    @Override
+    public void onError(Throwable error) {
+      System.err.println("Error: " + error.getMessage());
+    }
+
+    @Override
+    public void onCompleted() {
+      System.out.println("Sequence complete.");
+    }
+});
+```
+
+![Merge](https://user-images.githubusercontent.com/29953421/233671327-6ab97160-79ca-4b9c-8d99-93478df2728a.png)
 
 ## Deadlock
 
