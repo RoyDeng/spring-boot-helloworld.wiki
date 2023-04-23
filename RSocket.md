@@ -1,4 +1,4 @@
-# 
+# Introduction
 
 It is an efficient binary network communication protocol that can be used in many scenarios. RSocket is fully reactive; even its APIs are integrated seamlessly with reactive programming.
 
