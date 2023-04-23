@@ -8,23 +8,25 @@ It is an efficient binary network communication protocol that can be used in man
 
 This mode supports sending a request without sending a response message. It can be applied to scenarios, such as event tracking and log reporting. A response in these scenarios is not needed, and it does not matter if several requests are lost.
 
+![FireAndForget](https://user-images.githubusercontent.com/29953421/233847527-d6f87ed3-ed58-40f9-a564-f01b697c9b0a.png)
 
 ### RequestResponse
 
-The requestor sends a request, and the responder receives the request and returns a response. HTTP typically uses the RequestResponse mode.
+The requestor sends a request, and the responder receives the request and returns a response. HTTP typically uses the `RequestResponse` mode.
 
-
+![RequestResponse](https://user-images.githubusercontent.com/29953421/233847505-95b75393-c4fb-4cac-a4a4-6a2f3c58409a.png)
 
 ### RequestStream
 
-The requester sends a request, and the responder returns N responses. Conventional MQ typically uses the RequestStream mode.
+The requester sends a request, and the responder returns N responses. Conventional MQ typically uses the `RequestStream` mode.
 
+![RequestStream](https://user-images.githubusercontent.com/29953421/233847469-17e95536-5583-4cef-91c8-d16689dc2e3e.png)
 
 ### RequestChannel
 
-Create a channel context so both parties can send messages. IM is a typical RequstChannel scenario.
+Create a channel context so both parties can send messages. IM is a typical `RequstChannel` scenario.
 
-
+![RequestChannel](https://user-images.githubusercontent.com/29953421/233847453-9ae67a5f-04dd-494a-b6eb-88bbe7f28e49.png)
 
 ## Bi-Directional Communication
 
@@ -69,13 +71,13 @@ Developers generally deal with Payload, which is similar to an HTTP message. Pay
 * Metadata: Similar to HTTP header.
 * Data: Similar to HTTP body.
 
-
+![Payload](https://user-images.githubusercontent.com/29953421/233839789-7168aa7b-f550-40ab-8f37-5aa13480937a.png)
 
 ## Architecture
 
-The following figure shows the architecture based on my experience in implementing the Golang SDK. The architecture in Java is similar:
+The following figure shows the architecture in implementing the Golang SDK. The architecture in Java is similar:
 
-
+![Architecture](https://user-images.githubusercontent.com/29953421/233846306-7384553d-4ef2-4b0b-951d-59a5664e9e4d.png)
 
 * The transport layer supports encoding and decoding binary streams into frames.
 * RSocket allows you to customize the maximum frame size, which is 16 MB by default. When a frame exceeds 16 MB, it is divided into N small frames and recombined when received. As mentioned when introducing frames, this feature is called Fragmentation.
@@ -85,7 +87,15 @@ The following figure shows the architecture based on my experience in implementi
 
 ## Applications
 
+RSocket can be used in many scenarios, such as in traditional RPC. It also can be used in IM. Some of its features can be used in proxy or network penetration.
 
+It can also be used in IoT scenarios. For example, Roy has a smart air conditioner at home. Roy wants to control the air conditioner when he is outside through a mobile phone app. How can he solve this control problem gracefully? The most refined solution is "Roy calls the API of the switch of the air conditioner."
+
+![Applications1](https://user-images.githubusercontent.com/29953421/233840147-f902cdea-e1df-40a7-8b0c-d297d9ae8255.png)
+
+Moreover, the most typical application of RSocket is Broker, which is similar to a soft route solution that simplifies service release and access. It can connect to the Broker to release services. The caller can make the Broker forward data transparently using reverse requests. Traditional service governance methods, such as registry and port management, are abandoned in this process.
+
+![Applications2](https://user-images.githubusercontent.com/29953421/233846287-e56a3d8b-24b8-4989-b2a1-0e8d010db59e.png)
 
 ## RSocket Broker
 
@@ -93,11 +103,11 @@ Broker has many advantages. For example, port listening is not required for rele
 
 Many FaaS services implemented by AMap use Broker based on the RSocket architecture. This enabled AMap to handle the large network traffic during the 2021 May Day holiday. The peak QPS exceeded 200,000, while its system remained stable with zero faults.
 
-
+![RSocket Broker1](https://user-images.githubusercontent.com/29953421/233839521-4f913d62-f5ff-4183-a32c-6100dc508ca6.png)
 
 Here, I prepared a Mini Broker to show its mechanism, which demonstrates the scenario where two browsers call each other's services in context. If you are interested, you can refer to the following figure:
 
-
+![RSocket Broker2](https://user-images.githubusercontent.com/29953421/233839527-e1503f08-58bf-4b3d-a2da-a4ec207b1f26.png)
 
 # Reactive Programming
 
@@ -105,33 +115,41 @@ Reactive programming is very common and has been everywhere for a long time. Eve
 
 ## What It Looks Like
 
-```
+```go
+// Imperative programming
+var a := b + c
 
+// Functional programming
+(println (+ b c))
+
+// Reactive programming
+var a := b + c
+a.subscribe(v => println v)
 ```
 
 In our daily work, various operations and transformations are bound to be introduced:
 
-
+![Reactive Programming](https://user-images.githubusercontent.com/29953421/233839486-7d387072-ac2d-43b3-9059-3a052478fd27.png)
 
 ### Reactive Streams
 
 JDK has launched reactive standard APIs. Apart from the Processor, its core interfaces only contain Publisher, Subscriber, and Subscription.
 
-* Publisher is responsible for producing data. The only method in it is subscribe, which starts a new subscription after receiving a Subscriber.
-* Subscriber is responsible for subscribing to consumption data.
-* Subscription defines the context of a Subscription, such as canceling or notifying of obtaining the next N data entries.
+* `Publisher` is responsible for producing data. The only method in it is subscribe, which starts a new subscription after receiving a Subscriber.
+* `Subscriber` is responsible for subscribing to consumption data.
+* `Subscription` defines the context of a Subscription, such as canceling or notifying of obtaining the next N data entries.
 
 Spring Reactor is a standard implementation, and its complete execution process is listed below:
 
+![Reactive Streams](https://user-images.githubusercontent.com/29953421/233839382-08f40643-e578-4e45-9be6-a5f9b2f9fe43.png)
 
+* Create a subscriber and start subscribing to Publisher.
+* Generate the context subscription.
+* When Publisher is ready, call `onSubscribe`.
+* Publisher begins to produce data.
+* Call back `onNext` for each successfully produced data entry.
+* If production fails, call back `onError` and end the current subscription.
+* When all the data is produced, call back `onComplete` and end the current subscription.
+* You can call subscription during the process to cancel the subscription at any time or send a notification about producing the next N elements by `request(n)`. This process is called `backpressure`.
 
-* Create a subscriber and start subscribing to Publisher
-* Generate the context subscription
-* When Publisher is ready, call onSubscribe.
-* Publisher begins to produce data
-* Call back onNext for each successfully produced data entry
-* If production fails, call back onError and end the current subscription.
-* When all the data is produced, call back onComplete and end the current subscription.
-* You can call subscription during the process to cancel the subscription at any time or send a notification about producing the next N elements by request(n). This process is called `backpressure`.
-
-Since there are inherent advantages, Java is suitable for frameworks, such as RxJava or Reactor, and the code logic is clearly readable. When implementing Go Reactor, I realized that the expressiveness of APIs without generic support is poor. I also hope that the generics of Go2 can be improved.
+Since there are inherent advantages, Java is suitable for frameworks, such as RxJava or Reactor, and the code logic is clearly readable.
