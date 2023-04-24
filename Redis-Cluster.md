@@ -1,6 +1,181 @@
-# Introduction
+# Redis
 
-![Redis Cluster Architecture](https://user-images.githubusercontent.com/29953421/229580018-b8341c2e-4e31-4aa7-98dc-4da18b301742.png)
+## Data Types
+
+* String
+* Bitmap
+* Bitfield
+* Hash
+* List
+* Set
+* Sorted set
+* Geospatial
+* Hyperlog
+* Stream
+
+# Data Access Patterns
+
+## Cache-Aside
+
+![Cache-Aside](https://user-images.githubusercontent.com/29953421/233951265-adbc1e5b-ccde-428c-81b5-9203154631cf.png)
+
+* The application connects to the cache and database at the same time.
+* When querying, the cache is queried first, and the database is queried if the cache misses, and the database is updated at the same time.
+* When updating, update the database first, and delete the cache cache.
+* It is the most commonly used mode.
+* There will be data inconsistencies.
+* Applicable to scenarios with more reads and fewer writes.
+* There are two ways to load the cache, load after reading, or load at startup.
+
+## Read-Through Cache
+
+![Read-Through Cache](https://user-images.githubusercontent.com/29953421/233951369-fcdbc23c-e379-48d4-a28f-2861641cb4ca.png)
+
+* The application only connects to the cache, and the cache connects to the database, which is equivalent to encapsulating the database in the cache provider.
+* If the cache misses during the query, the cache provider will query the database, set it to the cache and then return.
+* When updating, the cache provider updates the cache and the database at the same time, and there is a transaction guarantee here.
+* This mode is time-consuming, but guarantees data consistency.
+* It is an uncommon mode.
+
+## Write-Through Cache
+
+![Write-Through Cache](https://user-images.githubusercontent.com/29953421/233952398-91217a3e-a23b-4240-947a-bb89ccff805e.png)
+
+* The application only updates the cache, not the database directly.
+* Trigger asynchronous writing to the database at a certain time.
+* It is similar to the MySQL InnoDB buffer pool.
+* There is a possibility of losing data when the power is turned off and hung up before writing to the database.
+* It magnifies data inconsistencies, but it's fast.
+* It is suitable for scenarios with high concurrent writes but low requirements for data consistency and loss is allowed.
+
+# Problems
+
+## Cache Avalanche
+
+The hotspot data on the e-commerce homepage will be cached, the scheduled tasks will be refreshed, and all keys will expire at the same time. Hotspot keys fail in a large area, and a large number of requests hit the database at once, causing the database to hang up.
+
+* Add a random value to the expiration time to prevent them from failing centrally.
+* Set the hotspot key to never expire, and update the cache when there is an update.
+* If Redis is deployed in a cluster, hotspot keys can be distributed in different Redis libraries.
+
+## Cache Penetration
+
+The data that does not exist in the cache or the database is used by the attacker. For example, if the id is -1, it will be bypassed when the attack is launched, and the database will be continuously queried.
+
+Check the legality of the parameters.
+Using [Bloom filter](https://github.com/RoyDeng/spring-boot-helloworld/wiki/Bloom-Filter), there will be some misjudgment.
+When the database query is null, the agreed data can be cached, such as "please try again later", and the cache time should be set to a short time, such as 30 seconds, to prevent normal use of the data under this id.
+Limiting.
+
+## Hotspot Invalid
+
+At the moment when a hot key becomes invalid, encountering high concurrency, a large number of requests cannot be found in the cache, and the data will be checked directly.
+
+* Set the hotspot key to never expire.
+* Use distributed mutual exclusion locks to ensure that only one request can find the database when the cache fails.
+
+## Data Consistency
+
+
+
+# Persistence Models
+
+![Persistence Models](https://user-images.githubusercontent.com/29953421/233937301-513f668c-a09f-4881-9e5f-02423c393ab2.png)
+
+## No persistence
+
+If you wish, you can disable persistence altogether. This is the fastest way to run Redis and has no durability guarantees.
+
+## RDB Files (Full Persistence)
+
+* How to record memory snapshots.
+* Use bgsave to fork a child process without blocking the set operation, similar to the GC guard.
+* Copy On Write, the copy-on-write mechanism, when a write operation occurs during backup, the data before the write is backed up, so there will be data loss.
+* It is performed periodically, usually every 5 minutes, and more data may be lost due to power failure.
+* Fast recovery and long backup.
+* RDB snapshot files may be placed in remote storage periodically, usually for cold backup.
+* RDB backup files are small in size and can be restored quickly.
+
+## AOF (Incremental Persistence)
+
+* The log append method is similar to the redo.log in the MySQL innoDB engine, backing up the current operation command.
+* Slow recovery, backup blocks.
+* Whether data will be lost depends on the appendfsync configuration. If it is configured as real-time backup, every write operation will be backed up. The performance is low. Generally, it is configured as once per second, so that at most one second of data will be lost.
+* It's suitable for disaster recovery.
+* As time grows, the AOF file will become larger and larger. Redis provides a log rewriting function that can compress commands. After rewriting, the new AOF file only contains the minimum set of old AOF file commands.
+* The file size of AOF backup is large, even after rewriting, it is still very large, and the recovery is very slow.
+
+## RDB + AOF
+
+If durability in exchange for some speed is a tradeoff, you are willing to make it. If both are enabled, Redis will use AOF to reconstruct the data since it's the most complete. It will generate RDB files for re-recording. At this time, the AOF log is no longer a full amount, but an incremental log record with a small volume.
+
+# Forking
+
+
+# Key Expiration
+
+Redis needs to delete invalid data to clear the memory, and the expiration strategy is how to delete expired data.
+
+![Key Expiration](https://user-images.githubusercontent.com/29953421/233997847-7041ae5b-d4a0-4751-8aba-c7e9eed86a49.png)
+
+* Active Way: By default, every 100ms randomly selects the key with an expiration time set by the department, checks whether the key is invalid, and deletes it if it is invalid. Not all checks are due to low efficiency, similar to MySQL full table scans.
+* Lazy Way: When the application checks the key, it will delete the key if it is invalid, and return if it is not invalid.
+
+Redis uses the above two ways to ensure that expired keys will be deleted eventually, but regular deletions will miss the net, and the application will stay in memory for a long time if it has not been queried for a long time. At this time, you need to use memory eviction policies.
+
+# Eviction Policies
+
+* noeviction: Do not delete memory data, and return an error if the memory overflows (default policy).
+* volatile-lru: Use the [LRU](https://github.com/RoyDeng/spring-boot-helloworld/wiki/Cache-Algorithms#lru) algorithm to delete data with a timeout period set in advance.
+* allkeys-lru: Use the LRU algorithm to delete all data.
+* volatile-lfu: The data with the set timeout period is deleted using the [LFU](https://github.com/RoyDeng/spring-boot-helloworld/wiki/Cache-Algorithms#lfu) algorithm.
+* allkeys-lfu: Use LFU algorithm to delete all data.
+* volatile-random: Randomly delete data with a timeout set.
+* allkeys-random: Randomly delete all data.
+* volatile-ttl: Data with a timeout set is deleted according to the remaining time.
+
+
+
+
+# Master-Slave Replication
+
+![Master-Slave Replication](https://user-images.githubusercontent.com/29953421/234016044-5407c05f-c9bb-429d-94e3-a4f65eb9f471.png)
+
+When the master-slave is just connected, full synchronization is performed, and after the full synchronization is completed, incremental synchronization is performed. If necessary, the slave can initiate a full synchronization at any time. The Redis strategy is that, in any case, incremental synchronization will be attempted first, and if unsuccessful, the slave machine will be required to perform full synchronization. It only implements disaster recovery and backup, and cannot fail over, nor does it achieve high availability.
+
+# High Availability
+
+## Sentinel + Master-Slave Replication
+
+![Sentinel + Master-Slave Replication](https://user-images.githubusercontent.com/29953421/234031867-26e2f875-ca4e-41e9-adcd-668d60f19289.png)
+
+### Sentinel
+
+* It is an independent process.
+* It has two main functions:
+
+  * Monitor the running status of the Redis server through the heartbeat mechanism, including Master and Slave.
+  * When the Sentinel detects that the master is down, it will automatically switch the slave to the master, and then notify other Sentinels and slaves through the publish-subscribe mode, modify the configuration file, and let them switch the host.
+
+### Auto Failover
+
+* When a Sentinel detects that the Master is down, the system does not fail over immediately. It is just that Sentinel 1 subjectively believes that the Master server is unavailable, and this phenomenon is called subjectively down.
+* When the following sentries also detect that the main server is unavailable, and the number reaches a certain value, a vote will be conducted among the sentries, and the result of the vote is initiated by a sentinel for failover.
+* After the switch is successful, each sentinel will switch the host from the slave server it monitors through the publish-subscribe mode. This process is called objectively down.
+
+![Sentinel Auto Failover](https://user-images.githubusercontent.com/29953421/234044959-b59e7905-b1f8-4ec9-be0c-171f1600840b.png)
+
+### Advantages
+
+It realizes disaster recovery backup and automatic failover, and is a highly available solution.
+
+### Disadvantages
+
+It is not easy to expand online (multiple slaves can be configured at any time to improve read concurrency, but there is only one master, which cannot improve write concurrency), configuration is troublesome, and only one master node provides external services, which cannot support high concurrency.
+
+## Redis Cluster
+
+![Redis Cluster](https://user-images.githubusercontent.com/29953421/234034638-45b9b2bc-91bc-47b2-b67a-4b2a62298edc.png)
 
 ## Goals
 
