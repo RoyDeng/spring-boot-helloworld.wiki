@@ -647,71 +647,17 @@ Since cluster nodes cannot proxy requests, clients may be redirected to other no
 
 ### Data Sharding
 
-#### Way to Find Address
+Redis Cluster works a bit differently from the standard one. For example, to automatically shard the data and distribute it across the various nodes of the cluster, Redis Cluster uses the so-called hash slots.
 
-It should be noted that redis cluster does not use consistent hashing to calculate the node corresponding to the key, but records a mapping table hash slots. Due to the hierarchical two-layer structure, the step from key to slotId still uses the hash algorithm.
+Redis Cluster doesn't use consistent hashing to do the distribution job. Instead, it uses the hash slots.
 
-* Hash algorithm or specify manually
+Each cluster has 16384 hash slots that can be distributed across all the nodes, and during all operations, the Redis client uses the key to calculate the hash by taking the [CRC16](https://redis.io/docs/reference/cluster-spec/#key-distribution-model) of the key modulo 16384. Then, it uses it to route the command to the correct node.
 
-    In order to improve the client to quickly find the slot where the key is located, the hash method is adopted here, and the calculation formula is: `slotId = crc16(key) % 16384`.
+Each node has a subset of hash slots assigned to it, and it's possible to move slots between nodes using resharding or rebalance operations. Also, given the particularities of this approach, the Redis Cluster doesn't allow multiple logical databases per node. Therefore, only the database zero is available in each node.
 
-    Of course, the system also provides a manual way to specify a fixed slotId for each key. The key specified in this way also needs to specify the previously specified slotId when reading, otherwise the client will use CRC16 to calculate by default. slotId, resulting in no data found. details as follows:
+![Data Sharding](https://user-images.githubusercontent.com/29953421/234565569-bbf73422-b7b3-4e07-9c34-fc89dcf1e991.png)
 
-    ```bash
-    set mykey1:{100} 1
-    set mykey2 2
-    (error) MOVED 14119 192.168.99.172:7005
-    get mykey2:{100}
-    "2"
-    ```
-
-* Hash Slot
-
-    Quickly locate the node through the slotId calculated in the previous step. Here, it is realized by recording a mapping table (slotId->nodeId). Nodes broadcast this relationship through the gossip protocol, which can quickly converge.
-
-    If the client sends a slot request that does not belong to the node to the node, redis will quickly find the node that the slot request should go to by looking up the table, and then return a MOVED message to the client.
-
-#### How to Store Key
-
-The Redis Cluster solution uses hash slots (Hash Slot) to handle the mapping relationship between data and instances. In the Redis Cluster solution, a slice cluster has a total of `16384` hash slots. These hash slots are similar to data partitions, and each key-value pair is mapped to a hash slot according to its key.
-
-The specific mapping process is divided into two steps: first, calculate a 16-bit value according to the CRC16 algorithm according to the key of the key-value pair; The number represents a correspondingly numbered hash slot.
-
-So, how are these hash slots mapped to specific Redis instances?
-
-When we deploy the Redis Cluster solution, we can use the cluster create command to create a cluster. At this time, Redis will automatically distribute these slots evenly on the cluster instances. For example, if there are N instances in the cluster, then the number of slots on each instance is 16384/N. Of course, we can also use the cluster meet command to manually establish a connection between instances to form a cluster, and then use the cluster addslots command to specify the number of hash slots on each instance.
-
-![Map Distribution](https://user-images.githubusercontent.com/29953421/230287413-65386b10-36b4-4701-98c0-9a5da094e07e.png)
-
-There are 3 instances in the slice cluster in the figure, and assuming that there are 5 hash slots, we can first manually allocate hash slots through the following command: instance 1 saves hash slot 0 and 1, instance 2 saves hash slot 2 and 3, instance 3 holds hash slot 4.
-
-```bash
-redis-cli -h 172.16.19.3 –p 6379 cluster addslots 0,1
-redis-cli -h 172.16.19.4 –p 6379 cluster addslots 2,3
-redis-cli -h 172.16.19.5 –p 6379 cluster addslots 4
-```
-
-During the running of the cluster, after calculating the CRC16 value of key1 and key2, the total number of hash slots 5 is taken modulo, and then can be mapped to the corresponding instance 1 and instance 3 according to the respective modulus results. In addition, when manually assigning hash slots, all 16384 slots need to be allocated, otherwise the Redis cluster cannot work normally.
-
-How does the client access it?
-
-As we said above, Redis Cluster handles errors by redirecting them. The so-called "redirection" means that when the client sends a data read and write operation to an instance, there is no corresponding data on this instance, and the client needs to send an operation command to a new instance. Then how does the client know the access address of the new instance during redirection? When the client sends an operation request for a key-value pair to an instance, if there is no hash slot for the key-value pair mapping on the instance, then the instance will respond to the MOVED command to the client with the result. It contains the access address of the new instance.
-
-```bash
-GET hello:key
-(error) MOVED 13320 172.16.19.5:6379
-```
-
-Among them, the MOVED command indicates that the hash slot 13320 where the key-value pair requested by the client is located is actually on the instance 172.16.19.5. Through the returned MOVED command, it is equivalent to telling the client the information of the new instance where the hash slot is located. In this way, the client can directly connect to 172.16.19.5 and send operation requests.
-
-If the number you are accessing is being migrated at this time, an error will be reported ASK:
-
-```bash
-GET hello:key
-(error) ASK 13320 172.16.19.5:6379
-```
-
-The ASK command in this result indicates that the hash slot 13320 where the key-value pair requested by the client is located is on the instance 172.16.19.5, but this hash slot is being migrated. At this point, the client needs to send an ASKING command to the instance 172.16.19.5 first. The meaning of this command is to let this instance allow the execution of the command sent by the client next. Then, the client sends a GET command to this instance to read data.
+Last, due to the distribution of the keys in hash slots, Redis Cluster has a caveat when it comes to multiple key operations. Those operations are still available, although all the keys involved have to belong to the same hash slot. Otherwise, Redis rejects the request.
 
 #### Client
 
@@ -841,51 +787,78 @@ Taken together, considering the size of the heartbeat packet, network bandwidth,
 
 In cluster mode, all publish commands will be broadcast to all nodes (including slave nodes), causing each publish data to be transmitted once to all nodes in the cluster, which increases the bandwidth burden and is frequently used in clusters with a large number of nodes pub will seriously consume bandwidth and is not recommended.
 
-## Other Solutions
+### Hash Tags
 
-### Hash Tag
+`This mechanism helps users guarantee a group of keys go to the same hash slot.` To define a [hash tag](https://redis.io/docs/reference/cluster-spec/#hash-tags), the user has to add a substring between brackets in a key. For instance, the keys app1{user:123}.mykey1 and app1{user:123}.mykey2 would go to the same hash lot.
 
-When Redis Cluster calculates the hash slot, it will calculate a special case at the same time, which is the hash tag. What is the role of this? is to ensure that both keys are in the same hash slot. So how to ensure this thing? First look at a piece of C source code:
+By doing this, Redis only uses the substring to generate the hash of the key and, consequently, for routing all keys to the same hash slot.
 
-```c
-unsigned int HASH_SLOT(char *key, int keylen) {
-    int s, e; /* start-end indexes of { and } */
+![Hash Tags](https://user-images.githubusercontent.com/29953421/234532725-090fa875-a2b2-428b-88d7-8d048d7b1218.png)
 
-    /* Search the first occurrence of '{'. */
-    for (s = 0; s < keylen; s++)
-        if (key[s] == '{') break;
+#### Advantages
 
-    /* No '{' ? Hash the whole key. This is the base case. */
-    if (s == keylen) return crc16(key,keylen) & 16383;
+The main function is to store a certain fixed characteristic data on an instance, so as to avoid querying the instances in the cluster one by one. For example, user information and user order quantity are stored in one instance for subsequent display statistics.
 
-    /* '{' found? Check if we have the corresponding '}'. */
-    for (e = s+1; e < keylen; e++)
-        if (key[e] == '}') break;
-
-    /* No '}' or nothing between {} ? Hash the whole key. */
-    if (e == keylen || e == s+1) return crc16(key,keylen) & 16383;
-
-    /* If we are here there is both a { and a } on its right. Hash
-     * what is in the middle between { and }. */
-    return crc16(key+s+1,e-s-1) & 16383;
-}
+```
+127.0.0.1:6380> set user:info{1}
+OK
+127.0.0.1:6380> set user:order{1} 2
+OK
+127.0.0.1:6380> key *
+1) "user:order{1}"
+2) "user:info{1}"
 ```
 
-The general effect is as follows: basically, if a key contains a pattern like "{...}", only the string between { and } will be used for hashing to obtain the hash slot. However, since multiple { or } may appear, the calculation algorithm is as follows:
+The user-related data with ID 1 is stored in the instance with port 6380.
 
-* If the key contains a { character.
-* Then there will be a } to the right of {.
-* There will be one or more characters between { and }, the first } must appear after the first {.
+#### Disadvantages
 
+It may cause the data to be concentrated in one instance, causing data skew, for example, storing the data of users 1-10000 in one instance.
 
-Only the content between the first { and the first } on its right will be used to calculate the hash value, if the middle content is empty, then the entire key will be calculated, see the following example:
+```bash
+127.0.0.1:6380> set user:1:order{1-10000} 2
+OK
+127.0.0.1:6380> set user:2:order{1-10000} 2
+OK
+127.0.0.1:6380> set user:3:order{1-10000} 2
+OK
+```
 
-* For example, the two keys {user1000}.following and {user1000}.followers will be hashed into the same hash slot, because only the substring user1000 will be used to calculate the hash value.
-* For the key foo{}{bar}, the entire key is used to calculate the hash value because there is no character between the first occurrence of { and the first occurrence of } to its right.
-* For the key foo{{bar}}zap, the substring {bar will be hashed because it is the substring between the first occurrence of { and the first occurrence of } to its right.
-* For the key foo{bar}{zap}, the substring bar is used to calculate the hash value, because the algorithm matches characters between {}.
+If only users with ID 1 to 10000 have order data, it means that all data are stored in the instance with port 6380.
 
-According to this algorithm, if a key starts with {}, then it will be used to calculate the hash value as the whole key.
+### Write Safety
 
-So if you want to map all the relevant keys of a user to the same hash slot, then you can do it according to the hash tag.
+#### Asynchronous Replication
 
+Because master-slave replication is asynchronous, there may be some data that has not been copied to the slave, and the master will be down, and this part of the data will be lost.
+
+![Master Down in Asynchronous Replication](https://user-images.githubusercontent.com/29953421/234499046-00cda044-6b2b-449c-b729-e698dc6b96eb.png)
+
+#### Network Partition
+
+The machine where a certain master is located is suddenly `disconnected from the normal network` and cannot be connected to other slave machines, but the master is still running. At this time, the sentinel `may think` that the master is down, and then start an election to switch other slaves to the master. At this time, there will be two masters in the cluster, which is the so-called `split brain`.
+
+At this time, although a slave is switched to the master, the client may continue to write data to the old master before it can switch to the new master. Therefore, when the old master is restored again, it will be attached to the new master as a slave, its own data will be cleared, and the data will be copied from the new master again. The new master does not have the data written by the client later, so this part of the data is lost.
+
+![Split Brain](https://user-images.githubusercontent.com/29953421/234493071-aa9fe5d9-6c50-4b8e-8e86-21edf2705454.png)
+
+#### How to Solve Data Loss
+
+Configure as follows:
+
+```
+min-slaves-to-write=1
+min-slaves-max-log=10
+```
+
+It requires at least 1 slave, and the delay of data replication and synchronization cannot exceed 10 seconds.
+
+If once all the slaves, the delay of data replication and synchronization exceeds 10 seconds, then at this time, the master will not receive any requests.
+
+##### Asynchronous Replication
+
+With the configuration of min-slaves-max-lag, it can be ensured that once the slave replicates data and the ack delay is too long, it is considered that the master may lose too much data after downtime, and then reject the write request, which can Reduce the data loss caused by partial data not being synchronized to the slave when the master is down within a controllable range.
+
+##### Network Partition
+
+If a master has a split brain and loses connection with other slaves, then the above two configurations can ensure that if the slave cannot continue to send data to the specified number of slaves, and the slave does not send itself an ack message for more than 10 seconds, then it will be rejected directly Client's write request. Therefore, in a split-brain scenario, up to 10 seconds of data will be lost.
