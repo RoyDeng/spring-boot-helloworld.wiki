@@ -54,13 +54,13 @@ Redis is an open-source high-performance key-value pair _memory database_ develo
   {A:1, B: 2, C: 3}
   ```
 
-* Geospatial
+* Geospatial: Save the geographic location, calculate the location distance, and realize the function of who is nearby.
 
   ```
   {A: (50.1, 0, 5)}
   ```
 
-* Hyperlog
+* Hyperlog: It is used to achieve imprecise deduplication statistics, such as page visits and user visits.
 
   ```
   01101101 01101111 01101101
@@ -485,13 +485,17 @@ In response to this situation, JVM tuning can be used to avoid long-term garbage
 
 ![Persistence Models](https://user-images.githubusercontent.com/29953421/233937301-513f668c-a09f-4881-9e5f-02423c393ab2.png)
 
+Redis is an in-memory database of key-value pairs, which stores data in memory. The client sends commands to the server, and then the server searches for data in memory. Once the Redis server process exits, the data stored in memory will be lost. In order to solve this problem, Redis provides a persistence mechanism, which saves data to disk, so that the Redis server process can reload data after initialization or restart to avoid data loss.
+
+![Persistence](https://user-images.githubusercontent.com/29953421/235189162-b89601f0-64d7-4fba-b68a-9e18f8a8cd52.png)
+
 ## No persistence
 
 If you wish, you can disable persistence altogether. This is the fastest way to run Redis and has no durability guarantees.
 
 ## RDB Files (Full Persistence)
 
-* How to record memory snapshots.
+* How to record memory `snapshots`.
 * Use bgsave to fork a child process without blocking the set operation, similar to the GC guard.
 * Copy On Write, the copy-on-write mechanism, when a write operation occurs during backup, the data before the write is backed up, so there will be data loss.
 * It is performed periodically, usually every 5 minutes, and more data may be lost due to power failure.
@@ -499,14 +503,40 @@ If you wish, you can disable persistence altogether. This is the fastest way to 
 * RDB snapshot files may be placed in remote storage periodically, usually for cold backup.
 * RDB backup files are small in size and can be restored quickly.
 
+### SAVE
+
+The SAVE command will block the Redis server process until the RDB file is created. During the blocking period of the server process, the server cannot process any command requests.
+
+![SAVE](https://user-images.githubusercontent.com/29953421/235189719-1b08100d-b555-45b5-ac61-f15e39efe70d.png)
+
+### BGSAVE
+
+Unlike the SAVE command that directly blocks the server process, the BGSAVE command will fork a child process to be responsible for creating the RDB file, and the server process continues to process command requests.
+
+![BGSAVE](https://user-images.githubusercontent.com/29953421/235190355-ee7a0775-7aa5-41da-b082-a132e41786ac.png)
+
+### Automatic Trigger
+
+Redis allows users to let the server automatically execute the BGSAVE command at regular intervals by setting the save option of the server configuration. Users can set multiple conditions through the save option, as long as any one of the conditions is met, the server will execute the BGSAVE command.
+
+```
+save 900 1 // The server has at least 1 modification within 900 seconds.
+save 300 10 // The server has at least 10 modifications within 300 seconds.
+save 60 10000 // The server has at least 10,000 modifications within 60 seconds.
+```
+
 ## AOF (Incremental Persistence)
 
-* The log append method is similar to the redo.log in the MySQL innoDB engine, backing up the current operation command.
+![PSYNC-AOF Data Relationship](https://user-images.githubusercontent.com/29953421/235153744-d98ef298-4210-42e6-ab5e-180e53882786.png)
+
+* The log append method is similar to the redo.log in the MySQL innoDB engine, `backing up the current operation command`.
 * Slow recovery, backup blocks.
 * Whether data will be lost depends on the appendfsync configuration. If it is configured as real-time backup, every write operation will be backed up. The performance is low. Generally, it is configured as once per second, so that at most one second of data will be lost.
 * It's suitable for disaster recovery.
 * As time grows, the AOF file will become larger and larger. Redis provides a log rewriting function that can compress commands. After rewriting, the new AOF file only contains the minimum set of old AOF file commands.
 * The file size of AOF backup is large, even after rewriting, it is still very large, and the recovery is very slow.
+
+![Incremental Synchronization Flow](https://user-images.githubusercontent.com/29953421/235138172-77b6e064-7a34-4ad1-87c0-b3b59b74ee40.png)
 
 ## RDB + AOF
 
@@ -600,10 +630,12 @@ When the master-slave is just connected, full synchronization is performed, and 
 ### Sentinel
 
 * It is an independent process.
-* It has two main functions:
+* It has four responsibilities:
 
-  * Monitor the running status of the Redis server through the heartbeat mechanism, including Master and Slave.
-  * When the Sentinel detects that the master is down, it will automatically switch the slave to the master, and then notify other Sentinels and slaves through the publish-subscribe mode, modify the configuration file, and let them switch the host.
+  * Monitoring: It ensures main and secondary instances are working as expected.
+  * Notification: It notifies system admins about occurrences in the Redis instances.
+  * Failover management: Sentinel nodes can start a failover process if the primary instance isn't available and enough (quorum of) nodes agree that is true.
+  * Configuration management: Sentinel nodes also serve as a point of discovery of the current main Redis instance.
 
 ### Auto Failover
 
@@ -612,6 +644,12 @@ When the master-slave is just connected, full synchronization is performed, and 
 * After the switch is successful, each sentinel will switch the host from the slave server it monitors through the publish-subscribe mode. This process is called objectively down.
 
 ![Sentinel Auto Failover](https://user-images.githubusercontent.com/29953421/234044959-b59e7905-b1f8-4ec9-be0c-171f1600840b.png)
+
+#### Quorum
+
+The information about the redis cluster master and follower is required in case a failover operation has to be carried out. The information about other sentinel is required so that voting among the sentinels can be carried out.
+
+A special value called the Quorum number is also required. Quorum number is the minimum no. of votes required before the sentinels can declare any redis master instance as down. Each sentinel has one vote. Ideally, Quorum number should be set as (n+1)/2 where n is the no. of sentinels in the cluster. So, here n is 3. and quorum number should be 2.
 
 ### Advantages
 
@@ -625,29 +663,80 @@ It is not easy to expand online (multiple slaves can be configured at any time t
 
 ![Redis Cluster](https://user-images.githubusercontent.com/29953421/234034638-45b9b2bc-91bc-47b2-b67a-4b2a62298edc.png)
 
-## Goals
+### Gossip
 
-* Distributed.
-* High performance and linear expansion, can be expanded horizontally to `1000` nodes online.
-* There are no proxies, asynchronous replication is used (`Gossip Protocol`), and no merge operations are performed on values.
-* The system tries to save all write operations made by clients connected to the majority of nodes. However, it is recognized that a small number of writes will still be lost.
-* Most of the master nodes are reachable, and for each unreachable master node has at least one of its slave nodes reachable, the Redis cluster can still perform partition (`Hash Slot`) operations.
+The Gossip protocol, also known as the epidemic protocol, is a protocol for information exchange between nodes or processes based on the way the epidemic spreads. It is widely used in P2P networks and distributed systems, and its methodology is particularly simple.
 
-## Protocol
+In a cluster in a bounded network, if each node randomly exchanges specific information with other nodes, after a long enough time, the cognition of each node in the cluster will eventually converge to the same information.
 
-In Redis Cluster, nodes are responsible for storing data and recording the state of the cluster (including the mapping of key-value pairs to the correct node). Cluster nodes can also automatically discover other nodes, detect nodes that are not working properly, and select a master node from slave nodes when needed.
+![Gossip](https://user-images.githubusercontent.com/29953421/235077025-08aa9857-bddf-489d-8da1-2085f0a94165.gif)
 
-In order to perform these tasks, all cluster nodes communicate through a TCP connection and a binary protocol (cluster connection, cluster bus). In this way, each node is connected to each other node on the cluster through a cluster connection (cluster bus). After connecting, all nodes use a gossip protocol to propagate cluster information, which can: discover new nodes, send ping packets (used to ensure that all nodes are working normally), and send cluster messages when certain conditions occur. Cluster connections are also used to publish or subscribe to messages in the cluster.
+The biggest advantage of the Gossip protocol is that even if the number of cluster nodes increases, the load on each node will not increase much and is almost constant. This allows Redis Cluster to scale out to thousands of nodes.
 
-![Model](https://user-images.githubusercontent.com/29953421/230291094-36c674a5-53f7-4b76-8f44-c83fde775e92.png)
+In order to let each instance in the cluster know the status information of all other instances, the Redis cluster stipulates that each instance communicates and transfers information according to the Gossip protocol. This communication happens through `Redis Cluster Bus`.
 
-Since cluster nodes cannot proxy requests, clients may be redirected to other nodes using redirection errors -MOVED and -ASK. In theory, the client is free to send requests to all nodes in the cluster and be redirected when needed, so the client does not need to save the state of the cluster. However, clients that are able to cache mappings between keys and nodes can improve processing request performance.
+Each node in Redis Cluster `maintains a current status of the entire cluster from its own perspective`, mainly including:
 
-## The Principle of the Cluster
+* Current cluster status.
+* The slots information that each node in the cluster is responsible for, and its migrate status.
+* The master-slave status of each node in the cluster.
+* Survival status and suspected Fail status of each node in the cluster.
+
+![clusterState](https://user-images.githubusercontent.com/29953421/235103362-f0cfd717-1726-4ad6-af5f-dd4771df8715.png)
+
+That is to say, the above information is the theme of the content that nodes in the cluster communicate with each other, and it is relatively comprehensive, including their own and others'. In this way, everyone transmits to each other, and finally the information is comprehensive and consistent.
+
+The nodes of Redis Cluster will send various messages to each other, the more important ones are as follows:
+
+* MEET: Through the cluster meet ip port command, the nodes of the existing cluster will send an invitation to the new node to join the existing cluster, and then the new node will start to communicate with other nodes.
+* PING: The node sends PING to other nodes in the cluster according to the configured time interval. The message contains its own status, cluster metadata maintained by itself, and metadata of some other nodes.
+* PONG: Nodes are used to respond to PING and MEET. The structure is similar to PING. It also contains its own status and other information, and can also be used for information broadcasting and updating.
+* FAIL: After the node PING fails to reach a certain node, it will broadcast the message that the node is down to all nodes in the cluster. After receiving the message, other nodes mark it as offline.
+
+#### Scheduled PING/PONG
+
+Nodes in Redis Cluster will send PING to other nodes regularly to exchange status information of each node and check the status of each node, including online status, suspected offline status and offline status.
+
+![Scheduled PING_PONG](https://user-images.githubusercontent.com/29953421/234929466-90ec5e12-57d8-42b2-8d26-4049ebf134d4.png)
+
+The following methods can ensure that the cluster status is updated in a timely manner without causing too many heartbeats:
+
+* Each schedule sends PING or MEET to all unconnected nodes.
+* Randomly select 5 nodes from all known nodes every 1 second, and send a PING to the one with the longest PONG received last time.
+* Each schedule sends PING to nodes that have received PONG longer than timeout / 2.
+* When you receive PING or MEET, reply PONG immediately.
+
+#### Add a New Node
+
+When adding new nodes to Redis Cluster, the client needs to execute the CLUSTER MEET command.
+
+![Add a New Node](https://user-images.githubusercontent.com/29953421/235046477-0c492619-630e-4609-8228-c099c0f3cf86.png)
+
+When node 1 executes the CLUSTER MEET command, it will first create a clusterNode data for the new node, and add it to the nodes dictionary of clusterState maintained by itself.
+
+Then node 1 will send a MEET to the new node according to the IP address and port number in the CLUSTER MEET command. After the new node receives the MEET sent by node one, the new node will also create a clusterNode structure for node one, and add this structure to the nodes dictionary of clusterState maintained by itself.
+
+Next, the new node returns a PONG to node one. After Node 1 receives the PONG returned by Node B, it knows that the new node has successfully received the MEET sent by itself.
+
+Finally, node one also sends a PING to the new node. After the new node receives the PING, it can know that node A has successfully received the PONG returned by itself, thus completing the handshake operation of the new node access.
+
+After the MEET operation is successful, the node will send the information of the new node to other nodes in the cluster through the timing PING mechanism mentioned earlier, so that other nodes will also shake hands with the new node. Finally, after a period of time, the new node will Recognized by all nodes in the cluster.
+
+#### Offline of Nodes
+
+The nodes in the Redis Cluster will periodically check whether the receiver node that has sent the PING returns a PONG within the specified time (cluster-node-timeout), and if not, it will be marked as a suspected offline state, that is, PFAIL.
+
+Node 1 will pass the information that node 2 is suspected to be offline to other nodes, such as node 3, through PING. Node three receives the PING from node one and learns that node two has entered PFAIL, it will find the clusterNode structure corresponding to node two in the nodes dictionary of the clusterState maintained by itself, and add the offline report of the master node one to the fail_reports of the clusterNode structure in the linked list.
+
+As time goes by, if node 10 also thinks that node 2 is suspected to be offline because of PONG timeout, and finds that in the fail_reports of the clusterNode of node 2 maintained by itself, more than half of the master nodes mark node 2 as PFAIL, then Node 10 will mark node 2 as FAIL, and node 10 will immediately broadcast the message that master node 2 is offline to other nodes in the cluster, and all nodes that receive FAIL will immediately mark the status of node 2 as offline.
+
+![Offline of Nodes](https://user-images.githubusercontent.com/29953421/235055979-732a2473-7bcf-40b1-b8a6-4fc34152cd0c.png)
+
+It should be noted that the report of suspected offline records is `time-sensitive`. If the time exceeds cluster-node-timeout * 2, the report will be ignored and node 2 will return to normal state.
 
 ### Data Sharding
 
-Redis Cluster works a bit differently from the standard one. For example, to automatically shard the data and distribute it across the various nodes of the cluster, Redis Cluster uses the so-called hash slots.
+Redis Cluster works a bit differently from the standard one. For example, to automatically shard the data and distribute it across the various nodes of the cluster, Redis Cluster uses the so-called `hash slots`.
 
 Redis Cluster doesn't use consistent hashing to do the distribution job. Instead, it uses the hash slots.
 
@@ -659,98 +748,88 @@ Each node has a subset of hash slots assigned to it, and it's possible to move s
 
 Last, due to the distribution of the keys in hash slots, Redis Cluster has a caveat when it comes to multiple key operations. Those operations are still available, although all the keys involved have to belong to the same hash slot. Otherwise, Redis rejects the request.
 
-#### Client
+### Client
 
-The implementation methods of single-node redis and redis cluster clients are different. The general processing flow of redis cluster clients is as follows:
 
-![ASK redirect](https://user-images.githubusercontent.com/29953421/230345181-5b28a2e9-fa3c-4290-9fab-f748c7ad30d2.png)
 
-* Initialization and normal access
+### Failover
 
-  1. The client initializes, randomly selects a node for communication, and obtains the hashslot->node mapping table and nodes information.
-  2. Establish connections to all nodes in the cluster, and create a connection pool for each node.
-  3. When sending a request, first calculate the hashslot of the key locally, and then find the corresponding node in the local mapping table.
-  4. If the target node happens to hold that hashslot, it will be processed normally.
+#### Failure Failover
 
-* Slot is migrating
+It is manifested in the process of a slave assuming control of a master after a master fragment failure.
 
-  1. If the client requests and the target node is migrating the slot, it will return an ASK redirection to the client, which including the redirection target node.
-  2. Based on the node information, the client requests the key from the redirected node; but because the slot is being migrated, the client does not update the new local hashslot->node mapping table.
-  3. The node that is accepting the migration receives the request, queries the key information, and returns the result.
+![Failure Failover Flow](https://user-images.githubusercontent.com/29953421/235130091-a22c9562-cc54-4df2-958f-3dfefcfffe89.png)
 
-* Slot has been migrated.
+1. It automatically increments currentEpoch, and the reassignment gives failover_auth_epoch.
+2. It initiates a failover vote to another master fragment, and awaits the voting results.
+3. After the other master fragment receives a CLUSTERMSG_TYPE_FAILOVER_AUTH_REQUEST request, it will judge whether or not it accords with the following circumstances:
 
-  1. If the hashslot is no longer in the target node after reshard or slot migration, it will return MOVED.
-  2. The client updates the local hashslot->node mapping table when it receives the node return MOVED.
-  3. The client requests the key based on the moved node information.
+  * Epoch compulsory >== epoch of the master nodes of all cluster views.
+  * The initiator is the salve.
+  * The slave's master is already in a fail state.
+  * It only votes once in the same epoch.
+  * It only votes once when it is within a time of time out (cluster_node_timeout) * 2.
 
-#### Limitations
+4. The other masters respond CLUSTERMSG_TYPE_FAILOVER_AUTH_ACK, and the slave end does the statistics after it receives this.
+5. When it is judged that statistics exceed one-half of the master responses in cron, it starts executing failover.
+6. It marks its own node as master.
+7. Clean up duplicate links.
+8. It resets the cluster topological structure information.
+9. It broadcasts to all of the nodes in the cluster.
 
-Redis Cluster implements all commands for processing single key values ​​that appear in non-distributed Redis versions (stand-alone or active/standby).
+![Failure Failover](https://user-images.githubusercontent.com/29953421/234884543-2382e255-ea20-4ac9-a577-a5040a2fc122.png)
 
-Complex operations that use multiple keys, such as unions and intersections in sets, are not implemented.
+#### Artificial failover
 
-Redis Cluster does not support multiple databases like the stand-alone version of Redis. The cluster only has database 0, and it does not support the SELECT command.
+##### Default
 
-The following are typical scenarios:
+1. CLUSTERMSG_TYPE_MFSTART is sent to the master
 
-* Limited support for key batch operations.
-* Limited support for transaction operations.
-* Large key-value objects, such as lists and hashes, cannot be mapped to different nodes, but can only be mapped based on key.
-* Only one database is supported.
-* Slave replication Only one layer is allowed.
+2. After the master receives it, it sets clients_pause_end_time = current time + 5s * 2 and clients_paused = 1, and client suspends all requests; newly established requests will be added to the block client list.
 
-### High Availability
+3. The master carries the information of repl_offset in the ping packet
 
-#### Replica and Fault Tolerance
+4. The slave examines the repl_offset of the master, and confirms that synchronization is already finished.
 
-In the Redis cluster solution, each master has a corresponding slave. When the master node fails, the cluster can elect a new master node from the alternative slaves, so as to continue to provide external service capabilities for the slots on the master.
+5. It is set to mf_can_start = 1, and the normal failover flow path is started in cron. It is not necessary to delay execution like the failure failover setting, but rather the operation is executed immediately, and it is not necessary to consider whether or not the master is in a fail state during the voting of other masters.
 
-![Failover](https://user-images.githubusercontent.com/29953421/230424426-0ac8a068-7f91-4059-984c-235d7c78d119.png)
+![Default Artificial Failover](https://user-images.githubusercontent.com/29953421/234642173-aa444718-79da-413d-9805-3dd1600881f8.png)
 
-* Offline Faulty Node
+##### Force
 
-  1.  Obtain the list of subjectively offline nodes judged by other nodes from the Gossip message (need to determine whether the source is the main node, if a node thinks that a node is subjectively offline, then it will ping in the Gossip ping message to other nodes).
-  2. Based on this information, update the local clusterNodes offline list.
-  3. Based on the local offline list, try to objectively offline the target node, if more than half of the nodes think that they are subjectively offline, it will become objective offline.
-  4. Notify other nodes of the objective offline message of the target node, notify other nodes that the faulty node will go offline immediately, and notify the slave node to switch to the master.
+The state of master-slave synchronization is ignored, mf_can_start = 1 is set, and it is marked failover and is started.
 
-* Failover
+##### Takeover
 
-After the slave node perceives that the master node is down, all the slave nodes of the master will participate in the election vote, and the node that wins the election will become the new master and provide external services.
+Steps 6-9 of failure failover are executed directly, master-slave synchronization is ignored, and voting of the other masters of the cluster is ignored.
 
-* Election Process
+#### Epoch
 
-  1. Confirm the election eligibility, unqualified slaves cannot participate in the election; judge whether the slave node has been out of contact with the master node for more than the specified time, each slave node can set a factor to determine its switching priority.
-  2. Prepare election time (delay trigger), the time of each node is affected by the offset, the closer to the master's offset, the faster.
-  3. Voting, the master node in the cluster votes for the slave that initiated the voting application.
-  4. If the slave gets most of the master's votes, it will switch to the master.
+It uses a concept similar to the Raft algorithm term called epoch, which is used to add version numbers to events.
 
-* Switch the role of Slave
+![clusterState to clusterNode](https://user-images.githubusercontent.com/29953421/235129016-e626ee78-555b-4c50-8968-63b9fe7a4657.png)
 
-  1. Cancel slaveof and become master.
-  2. Use clusterDelSlot to cancel the slot on the previous master, and use clusterAddSlot to delegate the slot to yourself.
-  3. Announce to the cluster that it has become the master.
+##### currentEpoch
 
-#### Consistency
+This is a concept related to `cluster state`, which can be regarded as an incremental version number for recording cluster state changes. Each cluster node will record the current currentEpoch through server.cluster->currentEpoch.
 
-There are two types of epochs in the Redis cluster:
+When a cluster node is created, whether it is a master or a slave, set currentEpoch to 0. When the current node receives packets from other nodes, if the sender's currentEpoch is greater than the currentEpoch of the current node, the current node will update the currentEpoch to the sender's currentEpoch. Therefore, the currentEpoch of all nodes in the cluster will eventually reach a consensus, which is equivalent to reaching a consensus on the cognition of the cluster state.
 
-* currentEpoch
-    The topology version information of the entire cluster. Initialization starts from 0. If the node receives packets from other nodes and the sender's currentEpoch is greater than the currentEpoch of the current node, the current node updates the currentEpoch to the sender's currentEpoch. The current currentEpoch is only used for the failover process of the slave.
+When the state of the cluster changes and a node needs to seek the consent of other nodes in order to perform some actions, the value of currentEpoch will be increased. Currently currentEpoch is only used for the failover process of slave, which is exactly the same as sentinel.current_epoch in Sentinel. When slave A finds that its master is offline, it will try to initiate a failover process. The first is to increase the value of currentEpoch, which is the largest among all cluster nodes. Then slave A initiates a canvassing request to all nodes, asking other masters to vote for itself so that it can become the new master. After other nodes receive the packet, they find that the sender's currentEpoch is larger than their own currentEpoch, they will update their own currentEpoch, and vote for slave A before voting, expressing their agreement to make it the new master.
 
-  * When the slave finds that its master is offline, it will try to initiate a failover process. First increase the value of currentEpoch, and then initiate a canvassing request to all nodes.
-  * After other nodes receive the packet and find that the sender's currentEpoch is larger than their own, they will update their own currentEpoch and vote.
+Given the nature of those vote mechanisms, `Redis recommends always using an odd number of nodes in the cluster.`
 
-* configEpoch
+##### configEpoch
 
-    The version information of a single node configuration (responsible slots). The master notifies the list of slots it is responsible for externally, which will correspond to a configEpoch, and the configEpoch of all slaves is consistent with it. If a node receives two masters claiming conflicting slot mapping messages at the same time, it will judge the configEpoch in the two messages respectively, and believe the mapping relationship in the larger configEpoch message.
+This is a concept related to `cluster node` configuration, each cluster node has its own unique configepoch. The so-called node configuration actually refers to the slot information that the node is responsible for.
 
-  * The slave initiates an election, and after being successfully elected, it will try to replace the old master that has gone offline.
-  * The slave increases its own configEpoch to be the maximum of the current configEpoch of all cluster nodes.
-  * The slave sends a broadcast packet to all nodes, forcing other nodes to update the responsible node of the relevant slots as itself.
+When each master sends packets to other nodes, it will attach its configEpoch information and a piece of slots information that it is responsible for. When the slave sends packets to other nodes, the configEpoch and responsible slot information in the packet are the configEpoch and responsible slot information of its master. After the node receives the package, it will record it in the corresponding node attributes according to the configEpoch in the package and the slots information it is responsible for.
 
-#### Scalability
+It is mainly used to solve the situation where the configuration of different nodes conflicts. Let’s take an example to understand: Node A claims to be responsible for slot 1, and the packet it sends out contains its own configEpoch and the slots information it is responsible for. After receiving the packet from A, node C finds that it does not currently record the responsible node of slot 1, that is, server.cluster->slots[1] is NULL, and sets A as the responsible node of slot 1 (server. cluster->slots[1] = A), and record the configEpoch of node A. Later, node C received the packet from B, and it also claimed to be responsible for slot 1. At this time, how to judge who is responsible for slot 1?
+
+This is when configEpoch comes into play. In the packet sent by B, C finds that its configEpoch is larger than that of A, indicating that B is a newer configuration. Therefore, set the responsible node of slot 1 to B (server.cluster->slots[1] = B). After the slave initiates an election and gets enough votes, when it is successfully elected, that is, when the slave tries to replace the old master that has been offline and becomes the new master, it will increase its own configEpoch, making it the current master of all cluster nodes. Maximum value in configEpoch. In this way, after the slave becomes the master, it will send a broadcast packet to all nodes, forcing other nodes to update the responsible node of the relevant slots as itself.
+
+#### Cluster Expansion
 
 That is to modify the number of master nodes, usually because the number of machines is not enough (shrinkage), or because you want to adjust the response to external throughput based on actual business conditions. Need to use the command:
 
@@ -765,7 +844,7 @@ Its purpose is to copy the slot from one node to another, the specific command i
 
 ## Learn More
 
-### Why is the Hash Slot of Redis Cluster 16384?
+### Why Is the Hash Slot of Redis Cluster 16384?
 
 The CRC16 algorithm generates a hash value with 16 bits, which can generate 65536 (2^16) values, that is to say, the values ​​are distributed between 0 and 65535.
 
@@ -783,7 +862,7 @@ So, with a low slot count, the fill ratio will be lower and the compression rati
 
 Taken together, considering the size of the heartbeat packet, network bandwidth, heartbeat concurrency, and compression ratio, 16384 slots are more advantageous and can meet business needs.
 
-### Why is it not recommended to use publish and subscribe in Redis Cluster?
+### Why Is It Not Recommended to Use Publish and Subscribe in Redis Cluster?
 
 In cluster mode, all publish commands will be broadcast to all nodes (including slave nodes), causing each publish data to be transmitted once to all nodes in the cluster, which increases the bandwidth burden and is frequently used in clusters with a large number of nodes pub will seriously consume bandwidth and is not recommended.
 
@@ -827,6 +906,8 @@ OK
 If only users with ID 1 to 10000 have order data, it means that all data are stored in the instance with port 6380.
 
 ### Write Safety
+
+Redis Cluster is not able to guarantee `strong consistency`.
 
 #### Asynchronous Replication
 
