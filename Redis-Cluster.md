@@ -18,7 +18,7 @@ Redis is an open-source high-performance key-value pair _memory database_ develo
   hello world
   ```
 
-* Bitmap
+* Bitmap: It is used to implement check-in and Bloom filters.
 
   ```
   011011010110111101101101
@@ -734,6 +734,14 @@ As time goes by, if node 10 also thinks that node 2 is suspected to be offline b
 
 It should be noted that the report of suspected offline records is `time-sensitive`. If the time exceeds cluster-node-timeout * 2, the report will be ignored and node 2 will return to normal state.
 
+### Balanced Cluster
+
+During the running of the cluster, the slaves of some masters go down, causing the master to become an orphan master, while some masters have many slaves.
+
+The definition of orphan masters here is those masters that originally had slaves but were all offline. For those masters that did not have slaves originally, they cannot be considered as orphan masters.
+
+The redis cluster supports the balanced slave function, which is officially called `Replica migration`, and I think the slave of the balanced cluster understands this concept better. The cluster can migrate slaves in a group with many slaves to those orphan masters. This function is configured through the `cluster-migration-barrier` parameter, which is 1 by default.
+
 ### Data Sharding
 
 Redis Cluster works a bit differently from the standard one. For example, to automatically shard the data and distribute it across the various nodes of the cluster, Redis Cluster uses the so-called `hash slots`.
@@ -748,9 +756,48 @@ Each node has a subset of hash slots assigned to it, and it's possible to move s
 
 Last, due to the distribution of the keys in hash slots, Redis Cluster has a caveat when it comes to multiple key operations. Those operations are still available, although all the keys involved have to belong to the same hash slot. Otherwise, Redis rejects the request.
 
-### Client
+#### Data Access
 
+When initializing, the client only needs to know the address of a node. The client will first try to execute commands to this node, such as "get key". `If the slot is not in the node, the node will return a MOVED error`, and at the same time tell the client the node corresponding to the slot. Clients can go to this node to execute commands and update its internal routing cache information.
 
+![Data Access](https://user-images.githubusercontent.com/29953421/235199575-8b0f4cbe-ac0c-415c-952f-6c3cf1e22227.png)
+
+#### Slot Migration
+
+1. Send the `cluster setslot <slot> importing <sourceNodeId>` command to the target node, so that the target node is ready to import the data of the slot.
+2. Send the `cluster setslot <slot> migrating <targetNodeId>` command to the source node, so that the source node prepares to migrate data out of the slot.
+3. The source node cyclically executes the `cluster getkeysinslot <slot> <count>` command to obtain count keys belonging to the slot.
+4. Execute the `migrate <targetIp> <targetPort> "" 0 <timeout> keys <keys...>` command on the source node to migrate the obtained keys to the target node in batches through the pipeline mechanism.
+5. Repeat steps 3 and 4 until all key-value data under the slot is migrated to the target node.
+6. Send the `cluster setslot <slot> node <targetNodeId>` command to all master nodes in the cluster to notify that the slot is allocated to the target node. In order to ensure timely propagation of slot node mapping changes, it is necessary to traverse and send to all master nodes to update the migrated slots to point to new nodes.
+
+![Slot Migration1](https://user-images.githubusercontent.com/29953421/235227363-acd49490-9147-476b-8d9c-71cfada603e5.png)
+
+When Redis Cluster redistributes data, Redis Cluster will use the ask command for redirection. Because when the data is redistributed, the data of a certain hash slot may exist in the old and new nodes at the same time. So ask will only redirect, and will not update routing information.
+
+![Slot Migration2](https://user-images.githubusercontent.com/29953421/235206750-dc26c8f8-ece7-4427-802a-ddf09bd896a6.png)
+
+##### Atomicity of Key
+
+Since the migrate command is `synchronously blocked`, the migration process will block the reading and writing of all keys on the engine, and the local key will be deleted only after the migration response is successful, so the migration is atomic.
+
+##### Read-Write Conflict
+
+Because the MIGRATE command is `synchronously blocked`, there will not be a situation where a key is being migrated and read and written at the same time. However, some keys may be migrated and some keys are waiting to be migrated under a slot. Therefore, if you read The slot to which a written key belongs is being migrated, and Redis Cluster does the following:
+
+* The client sends the command to the source node according to the local slots cache, if there is a key object, it will be executed directly and the result will be returned to the client.
+* If the key object does not exist, but the slot where the key is located belongs to this node, it may exist on the target node, and the source node will reply with an ASK redirection exception. The format is as follows:
+
+```
+(error) ASK <slot> <targetIP>:<targetPort>
+```
+
+* The client extracts the target node information from the ASK redirection exception, sends the asking command to the target node to open the client connection ID, and then executes the key command. Execute if it exists, return non-existent information if it does not exist.
+* If the slot where the key is located does not belong to this node, return MOVE redirection. The format is as follows:
+
+```
+(error) MOVED <slot> <targetIP>:<targetPort>
+```
 
 ### Failover
 
@@ -829,18 +876,45 @@ It is mainly used to solve the situation where the configuration of different no
 
 This is when configEpoch comes into play. In the packet sent by B, C finds that its configEpoch is larger than that of A, indicating that B is a newer configuration. Therefore, set the responsible node of slot 1 to B (server.cluster->slots[1] = B). After the slave initiates an election and gets enough votes, when it is successfully elected, that is, when the slave tries to replace the old master that has been offline and becomes the new master, it will increase its own configEpoch, making it the current master of all cluster nodes. Maximum value in configEpoch. In this way, after the slave becomes the master, it will send a broadcast packet to all nodes, forcing other nodes to update the responsible node of the relevant slots as itself.
 
-#### Cluster Expansion
+### Common Operations
 
-That is to modify the number of master nodes, usually because the number of machines is not enough (shrinkage), or because you want to adjust the response to external throughput based on actual business conditions. Need to use the command:
+#### Keys
+
+* The keys command can list all keys matching a given pattern.
+* Because Redis is single-threaded, using the keys command will cause the thread to block for a period of time, and the online service will stop. The service will not resume until the command is executed. For example, when listing 1 billion keys with the same prefix, the impact will be particularly large.
+* You can use the `scan` command instead, but there will be some repetition, just use the code to deduplicate.
+
+#### Cluster Establishment
 
 ```bash
-cluster setslot <slot> (importing|migrating|stable|node <node-id>)
+// Execute the handshake.
+cluster meet {ip} {port}
+// View information about a node or cluster.
+cluster nodes or cluster info
+// Execute on the target node and allocate slots to newly added nodes.
+cluster addslots {0..12345}
 ```
 
-Its purpose is to copy the slot from one node to another, the specific command is as follows:
+#### Cluster Replication
 
-* Execute on the target node: cluster setslot {slot} importing {sourceNodeId}.
-* Execute on the source node: cluster setslot {slot} migrating {targetNodeId}.
+```bash
+// Executed on the slave node, specify which slave of the master node it belongs to.
+cluster replicate {master-nodeid}
+```
+
+#### Cluster Expansion
+
+```bash
+// First join the node to the cluster through cluster meet.
+// Execute on the newly joined node (migration target).
+cluster setslot {slot} importing {sourceNodeId}
+// Execute on the source node.
+cluster setslot {slot} migrating {targetNodeId}
+// It is executed cyclically at the source node, and count is the number of keys in the slot.
+cluster getkeysinslot {slot} {count}
+// Execute to other nodes to update the slot mapping list of the node.
+cluster setslot {slot} node {targetNodeId}
+```
 
 ## Learn More
 
@@ -867,6 +941,8 @@ Taken together, considering the size of the heartbeat packet, network bandwidth,
 In cluster mode, all publish commands will be broadcast to all nodes (including slave nodes), causing each publish data to be transmitted once to all nodes in the cluster, which increases the bandwidth burden and is frequently used in clusters with a large number of nodes pub will seriously consume bandwidth and is not recommended.
 
 ### Hash Tags
+
+Redis Cluster only supports the transaction operation of multiple keys on the same node, and the transaction function cannot be used when multiple keys are distributed on different nodes.
 
 `This mechanism helps users guarantee a group of keys go to the same hash slot.` To define a [hash tag](https://redis.io/docs/reference/cluster-spec/#hash-tags), the user has to add a substring between brackets in a key. For instance, the keys app1{user:123}.mykey1 and app1{user:123}.mykey2 would go to the same hash lot.
 
@@ -943,3 +1019,85 @@ With the configuration of min-slaves-max-lag, it can be ensured that once the sl
 ##### Network Partition
 
 If a master has a split brain and loses connection with other slaves, then the above two configurations can ensure that if the slave cannot continue to send data to the specified number of slaves, and the slave does not send itself an ack message for more than 10 seconds, then it will be rejected directly Client's write request. Therefore, in a split-brain scenario, up to 10 seconds of data will be lost.
+
+### How to Optimize the Performance Bottleneck Caused by Frequent Command Round Trips?
+
+The pipeline can send multiple commands to the server at one time. After the server finishes processing in sequence, it will return the results in one response, and reduce the round-trip delay time by reducing the number of communications between the client and Redis. The principle of pipeline implementation is queue, and the first-in-first-out feature ensures the order of data.
+
+![Pipeline](https://user-images.githubusercontent.com/29953421/235232108-e196c596-c16b-4ad9-9e7b-92ea1600f3ba.png)
+
+`The essence of Pipeline is to solve the problem of RTT back and forth, only to package the command and send it at one time, without any other impact on the execution of the entire Redis`, similar to Redis's native batch commands (mget and mset).
+
+#### Compared with Native Batch Commands
+
+* Native batch commands are atomic, while pipelines are non-atomic.
+* Native batch commands can only execute one type of command at a time, and the pipeline supports batch execution of different commands.
+* Native batch commands are implemented on the server side, while the pipeline needs to be completed by both the server and the client.
+
+### Use Lua Scripts to Maintain Atomicity in High QPS Deduction Scenarios
+
+* The same SKU, the stock quantity is shared.
+* The remaining inventory must be greater than or equal to the amount deducted this time, otherwise it will be oversold and cause resource loss.
+* When concurrently deducting the same number of multiple users, attention should be paid to concurrency security to ensure data consistency.
+* Similar to the deduction scenario for `rush-buying products`, performance and high availability must be guaranteed.
+* For the scenario of placing an order in the shopping cart, the batch deduction of multiple product inventories must ensure the transaction.
+* If there is a transaction refund, it is guaranteed that the inventory deduction can be returned. The total amount of data returned cannot be greater than the total amount of deduction. The return must be idempotent and can be returned in multiples.
+
+Using the slave database can indeed share a large part of the pressure on the master database. However, in the face of tens of thousands of QPS traffic such as rush-buying goods, MySQL’s thousand-level TPS cannot support it at all, and the reading performance needs to be further upgraded.
+
+At this time, the cache is used to synchronize the MySQL data to the cache regularly, and the inventory verification module queries the remaining inventory data from Redis. Since the cache is based on memory operations, its performance is several orders of magnitude higher than that of the database. A single Redis instance can achieve a read performance of 100,000 QPS.
+
+![Lua1](https://user-images.githubusercontent.com/29953421/235280350-323cce08-3687-4e78-8bbd-69f6472afe83.png)
+
+For shopping cart ordering, multiple Redis commands are executed. But multiple Redis commands cannot guarantee atomicity. We can use Lua scripts to package these commands into a script and send them to Redis as a command for execution, thus ensuring atomicity.
+
+![Lua2](https://user-images.githubusercontent.com/29953421/235280383-0bd62bbe-77a2-44a6-8a6e-a34d63d8fb21.png)
+
+When the Redis deduction is successful, the application will asynchronously save the deduction to the database for persistent storage. After all, Redis is only a temporary storage, and there is a risk of downtime and data loss.
+
+```java
+private Object deductStock(int num) {
+  RScript script = redissonClient.getScript();
+  StringBuilder temp = new StringBuilder();
+
+  // Get the stock in the stock hash.
+  temp.append("local counter = redis.call('hget',KEYS[1],KEYS[2]);\n");
+
+  // Current stock minus the amount to buy.
+  temp.append("local result = counter - ARGV[1];\n");
+
+  // Determine whether the stock is greater than or equal to 0 after deduction.
+  temp.append("if(result>=0) then\n");
+
+  // If the stock is sufficient, correspond the deducted stock combination to the hash, and use hincrby to increase the sold quantity accordingly.
+  temp.append("redis.call('hset',KEYS[1],KEYS[2],result);\n");
+  temp.append("redis.call('hincrby',KEYS[1],KEYS[3],ARGV[1]);\n");
+
+  // Returns 1 on successful processing.
+  temp.append("result 1;\n");
+  temp.append("end;\n");
+
+  // Returns 0 when out of stock.
+  temp.append("return 0;\n");
+
+  List<Object> keys = Arrays.asList("stock", "remainingStock", "quantitySold");
+
+  Object result = script.eval(RScript.Mode.READ_WRITE, temp.toString(), RScript.ReturnType.VALUE.keys, num);
+
+  return result;
+}
+```
+
+### Common Solutions
+
+#### Keepalived + HAProxy + Redis + Sentinel Cluster
+
+The bottom layer is the Redis Sentinel cluster, which acts as a proxy for the Redis master and slave, and the client provides services through virtual IP. When the master node fails, such as machine failure, Redis node failure or network unreachability, the switching between Redis is guaranteed by the internal mechanism of Redis Sentinel, and the switching of virtual IP is guaranteed by Keepalived.
+
+![Keepalived + HAProxy + Redis + Sentinel Cluster](https://user-images.githubusercontent.com/29953421/235274764-3b3db810-3c4d-452d-ab40-8a2e2d071bed.png)
+
+#### Twemproxy
+
+Multiple isomorphic Twemproxy (with the same configuration) work at the same time, accept the client's request, and forward it to the corresponding Redis according to the hash algorithm.
+
+![Twemproxy](https://user-images.githubusercontent.com/29953421/235277385-1460e6f5-3fa4-4d6d-8ff4-78a6e0e2969d.png)
