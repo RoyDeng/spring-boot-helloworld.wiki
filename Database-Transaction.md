@@ -37,7 +37,7 @@ During its lifecycle, a database transaction goes through multiple states. These
 
 In relational databases, transactions must be atomic, consistent, isolated and durable. These properties are commonly abbreviated as ACID. ACID properties ensure that a database transaction is processed reliably. In this section, let’s learn a bit more about what these properties mean for the application.
 
-!ACID](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/72467bf0-c904-4c7e-a476-8ac755aa78fb)
+![ACID](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/72467bf0-c904-4c7e-a476-8ac755aa78fb)
 
 ### Atomicity
 
@@ -59,20 +59,50 @@ Durability means that a successful transaction commit will survive permanently. 
 
 ### Dirty Read
 
+If a transaction has not been committed yet, but you can read the updated result.
+
 ![Dirty Read](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/0d26b19d-07b7-4940-96bb-b5e7ce2081e2)
 
 ### Non-Repeatable Reads
 
+If you continuously use the same query to read data multiple times in the same transaction, but the same query returns different results.
 
+![image](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/acbc3e3a-4529-49b0-985b-386f75f559db)
 
 ### Phantom Reads
 
+When the same transaction is read twice in a row, the number of pens read is different from the last time.
+
 ![Phantom Reads](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/1c8aa57d-ad6a-4c1a-ae7e-a78ff556e19c)
+
+### Lost Update
+
+Two or more concurrent transactions might read the same value from the database, modify it, and write it back, not including the modification made by the other concurrent transactions.
+
+![Lost Update](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/807bd2c5-71dd-4532-8e77-28f003106a05)
 
 ### Write Skew
 
-![Write Skew](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/807bd2c5-71dd-4532-8e77-28f003106a05)
+Different transactions perform certain query conditional operation verification, and then add/modify actions, but cause data conflicts.
+
+
 
 ## Isolation Levels
 
+![Isolation Levels](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/b09f5ab4-7e19-4bae-b46d-50771c9cecfd)
 
+### Read Uncommitted
+
+Transaction A updates but does not confirm the data, and transaction B cannot be updated but can only be read (until transaction A is submitted), ensuring that there will be no problem with transaction update data.
+
+### Read Committed
+
+Before transaction A updates and confirms the data, other transactions cannot read the data.
+
+### Repeatable Read
+
+The data being read will be locked to ensure that the read data in the same transaction must be the same.
+
+### Serializable
+
+When A transaction is read, B transaction update needs to be queued; when A transaction is updated, both B transaction read and update need to be queued.
