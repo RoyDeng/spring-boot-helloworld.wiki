@@ -79,6 +79,12 @@ When the same transaction is read twice in a row, the number of pens read is dif
 
 Two or more concurrent transactions might read the same value from the database, modify it, and write it back, not including the modification made by the other concurrent transactions.
 
+Being a common problem, there are multiple ways to avoid it:
+
+1. Use atomic operations (like [INCR in Redis](https://redis.io/commands/incr)).
+2. Do a "compare-and-set" operation (`set id_list = new-value if id_list = old-value`).
+3. Take an explicit lock on the value you are trying to modify.
+
 ![Lost Update](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/807bd2c5-71dd-4532-8e77-28f003106a05)
 
 ### Write Skew
@@ -106,3 +112,99 @@ The data being read will be locked to ensure that the read data in the same tran
 ### Serializable
 
 When A transaction is read, B transaction update needs to be queued; when A transaction is updated, both B transaction read and update need to be queued.
+
+## Pessimistic Locking / Optimistic Locking
+
+### Pessimistic Locking
+
+It assumes that when you access a certain data, other people have a high probability of modifying the same data at the same time, that is, you are pessimistic about the fact that the data will be modified, so you should lock the data when you access it , without giving others the opportunity to modify it. It usually refers to the locking mechanism provided by the database itself, but there is no way to guarantee that the lock at the [application layer]() will not be modified. `SELECT ... FOR UPDATE;` is a pessimistic lock.
+
+![Pessimistic Locking](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/497daf73-0e6f-4bbb-9b15-186aa75a632c)
+
+Both Alice and Bob will acquire a read (shared) lock when account reads a table row.
+
+Because Alice and Bob both hold a read (shared) lock on the record with identifier value 1, neither of them can change it until they release the read lock they acquired. This is because a write operation needs to acquire a write (exclusive) lock, and a read (shared) lock prevents a write (exclusive) lock.
+
+Therefore, Bob's UPDATE blocks until Alice releases the shared lock she previously acquired.
+
+When using SQL Server, since SQL Server uses the 2PL (Two-Phase Locking) algorithm by default, when reading records under the Repeatable Read or Serializable isolation level, the database will automatically acquire a shared lock.
+
+MySQL also uses pessimistic locking by default when using the Serializable isolation level, and optimistic locking for other less strict isolation levels.
+
+### Optimistic Locking
+
+It is optimistic about the fact that the data will be modified. It usually uses the version number to implement it. In InnoDB, it refers to [Multi-Version Concurrency Control](#mvcc) (MVCC).
+
+![Optimistic Locking](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/226e2934-85f9-4b7f-9520-c844b7109b3c)
+
+When reading an account record, both users read its current version. However, when Bob changes the balance of account, he also changes the version from 1 to 2.
+
+Later, when Alice wants to change the account balance, her UPDATE statement will not match any records, because the version column value is no longer 1, but 2.
+
+Therefore, the executeUpdateUPDATE method of PreapredStatement will return a value of 0, which means that no records were changed, and the underlying data access framework will throw an OptimisticLockException which will cause Alice's transaction to be rolled back.
+
+Therefore, prevent lost updates by rolling back subsequent transactions that operate on state data.
+
+Today, many relational database systems use optimistic locking to provide ACID guarantees. Oracle, PostgreSQL, and InnoDB MySQL engines use MVCC (Multi-Version Concurrency Control) based on optimistic locking.
+
+Therefore, in MVCC, readers do not block writers, and writers do not block readers, allowing conflicts to occur. However, at commit time, the transaction engine detects the conflict and rolls back the conflicting transaction.
+
+You can remember which is which by picturing it this way:
+
+* The pessimistic approach is a user thinking "I’m sure someone will try to update this row at the same time as I will, so I better ask the database server to not let anyone touch it until I’m done with it."
+* The optimistic approach is a user thinking "I’m sure it’s all good and there will be no conflicts, so I’m just going to remember this row to double-check later, but I’ll let the database server do whatever it wants with the row."
+
+Both pessimistic and optimistic locking are useful techniques. Pessimistic locking is suitable when the cost of retrying transactions is very high or the contention is so high that many transactions would eventually be rolled back if optimistic locking were used.
+
+Optimistic locking, on the other hand, even works across multiple database transactions because it doesn't rely on locking physical records.
+
+#### MVCC
+
+The realization of MVCC is achieved by saving a snapshot of the data at a certain point in time. This means that no matter how long a transaction runs, you can see a consistent view of the data in the same transaction. Depending on the start time of the transaction, it also means that the data in the same table seen by different transactions at the same time may be different.
+
+In fact, MVCC is implemented by saving two hidden columns behind each row of records. One saves the creation time of the row (the version number is actually stored), and the other saves the expiration time or deletion time of the row (the version number is actually stored).
+
+A version exists for each row of data and is updated every time the data is updated. When modifying, copy the current version and modify it at will, without interference between transactions. Compare the version number when saving, if successful (commit), overwrite the original record; fail to give up copy (rollback).
+
+![MVCC](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/ac4514cf-5027-4f44-988b-fb9ecd8bf3d8)
+
+Each transaction creates its own unique ReadView.
+
+| m_ids (Collection) |     Transaction ID currently active in the system when ReadView is generated    |
+|:------------------:|:-------------------------------------------------------------------------------:|
+| min_trx_id         | The smallest transaction ID that was active when the transaction was generated. |
+| max_trx_id         | The largest transaction ID that was active when the transaction was generated.  |
+| create_trx_id      | The transaction ID that generated this ReadView.                                |
+
+1. trx_id < min_trx_id (Can be accessed.): The version record has been committed before creating the transaction.
+2. trx_id >= max_trx_id (Not accessible.): This version record is generated after the transaction is opened.
+3. min_trx_id < trx_id < max_trx_id (Need to check.): Check whether the current version exists in m_ids, if it exists to prove that the current transaction is active, it is inaccessible.
+4. trx_id = creator_trx_id (Can be accessed.): The transaction of this record has been modified.
+
+The difference between MVCC and shared locks to prevent dirty reading is that all transactions with locks access the latest version of data, and historical versions of data cannot be read, while multi-version reading can be achieved with MVCC.
+
+#### Application Layer
+
+Relational database systems emerged in the late 70s and early 80s when clients connected to mainframes through terminals. Today, however, this is not the case when using a web browser.
+
+As a result, we no longer perform reads and writes within the context of the same database transaction, and serializability is no longer sufficient to prevent lost updates in long conversations.
+
+![Application Layer](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/9fd8735e-99d4-444c-8e59-828e0df42ea8)
+
+Pessimistic locking won't help us in this case, because Alice's read and write happen in separate HTTP requests and database transactions.
+
+So optimistic locking can also help you prevent lost updates when using application-level transactions that include user think time.
+
+## Locks
+
+### Exclusive Lock (Write Lock, X-Lock)
+
+
+
+### Shared Lock (Read Lock, S-Lock)
+
+
+
+### Intention Lock
+
+### 
