@@ -225,3 +225,7 @@ Intention locks are automatically added by MySQL, and you don't need to and can'
 * Record Locks: This is a lock on an index record.
 * Gap Locks: This is a lock on a gap between index records, or a lock on the gap before the first or after the last index record
 * Next-Key Locks: This is a combination of a record lock on the index record and a gap lock on the gap before the index record.
+
+## More
+
+* [Enabling Transaction Locks in Spring Data JPA](https://www.baeldung.com/java-jpa-transaction-locks)
