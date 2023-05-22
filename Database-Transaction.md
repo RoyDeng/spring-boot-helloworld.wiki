@@ -91,7 +91,9 @@ Being a common problem, there are multiple ways to avoid it:
 
 Different transactions perform certain query conditional operation verification, and then add/modify actions, but cause data conflicts.
 
+![Write Skew](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/208e4fb5-688b-4399-9630-b0c44f57898f)
 
+Client1 begins a transactions and checks for the count of any existing bookings for room with room_id equal to 1. Concurrently Client2 does the same. Both the clients get a count of zero as there are no existing bookings for room with room_id equal to 1. Looking at the result they both end up inserting a booking with their client_id for the same room. Note that as soon as Client1 or Client2 inserts a record for booking, the results for initial read query will change. But as part of the transaction neither of the clients look back at the result of read query by rerunning it which results in double booking.
 
 ## Isolation Levels
 
@@ -197,14 +199,29 @@ So optimistic locking can also help you prevent lost updates when using applicat
 
 ## Locks
 
-### Exclusive Lock (Write Lock, X-Lock)
-
-
-
 ### Shared Lock (Read Lock, S-Lock)
 
+It is also called shared lock, read lock. Data that is read-locked can be read by other transactions, or read-locked, but cannot be written because a write-lock cannot be added.
 
+You can explicitly add a shared lock with `SELECT ... LOCK IN SHARE MODE;` MySQL will add a shared lock to each selected row, of course, the premise is that these rows have not been added exclusive lock.
 
-### Intention Lock
+### Exclusive Lock (Write Lock, X-Lock)
 
-### 
+It is also called exclusive lock, write lock. The data with a write lock can be read by other transactions, because it is reading snapshot data, but no lock can be added, so it cannot be written, because no write lock can be added, only the transaction with a write lock can write.
+
+You can use `SELECT ... FOR UPDATE;` to explicitly add an exclusive lock, and MySQL will add an exclusive lock to each row that is selected.
+
+### Intention Locks
+
+It is divided into intention shared locks (IS) and intention exclusive locks (IX), it is used to indicate that a certain transaction intends to add a shared lock or exclusive lock to a certain row in a certain table. More specifically, a transaction must first obtain the intention lock of the table before it can add a shared lock or exclusive lock to the row in the table.
+
+Intention locks are automatically added by MySQL, and you don't need to and can't add such locks yourself.
+
+* Intention Shared: It will cause other insert/update to be blocked, but the value will not be blocked.
+* Intention Exclusive: It will block other insert/update, but the value will also be blocked, preventing Phantom reads and Write Skew.
+
+## Lock Types
+
+* Record Locks: This is a lock on an index record.
+* Gap Locks: This is a lock on a gap between index records, or a lock on the gap before the first or after the last index record
+* Next-Key Locks: This is a combination of a record lock on the index record and a gap lock on the gap before the index record.
