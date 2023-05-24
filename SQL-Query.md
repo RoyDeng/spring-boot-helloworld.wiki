@@ -2,7 +2,7 @@
 
 The N+1 query problem happens when the data access framework executes N additional SQL statements to fetch the same data that could have been retrieved when executing the primary SQL query.
 
-The larger the value of N, the more queries will be executed and the larger the performance impact. And, unlike the [slow query log]() that can help you find slow-running queries, the N+1 issue won’t be spotted because each individual additional query runs sufficiently fast to not trigger the slow query log.
+The larger the value of N, the more queries will be executed and the larger the performance impact. And, unlike the [slow query log](#slow-query-log) that can help you find slow-running queries, the N+1 issue won’t be spotted because each individual additional query runs sufficiently fast to not trigger the slow query log.
 
 The problem is executing a large number of additional queries that, overall, take sufficient time to slow down response time.
 
@@ -264,6 +264,280 @@ INNER JOIN
 -- The Post 'High-Performance Java Persistence - Part 4' got this review
 -- 'A great reference book'
 ```
+
+##### Fetching Strategies
+
+Hibernate defines four association retrieving strategies:
+
+| Fetching Strategy | Description                                                                                                                                                                                                             |
+|-------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Join              | The association is OUTER JOINED in the original SELECT statement.                                                                                                                                                       |
+| Select            | An additional SELECT statement is used to retrieve the associated entity (entities).                                                                                                                                    |
+| Subselect         | An additional SELECT statement is used to retrieve the whole associated collection. This mode is meant for to-many associations.                                                                                        |
+| Batch             | An additional number of SELECT statements is used to retrieve the whole associated collection. Each additional SELECT will retrieve a fixed number of associated entities. This mode is meant for to-many associations. |
+
+These fetching strategies might be applied in the following scenarios:
+
+* The association is always initialized along with its owner (e.g. EAGER FetchType).
+* The uninitialized association (e.g. LAZY FetchType) is navigated, therefore the association must be retrieved with a secondary SELECT.
+
+The Hibernate mappings fetching information forms the global fetch plan. At query time, we may override the global fetch plan, but `only for LAZY associations`. For this we can use the fetch HQL/JPQL/Criteria directive. EAGER associations cannot be overridden, therefore tying your application to the global fetch plan.
+
+Hibernate 3 acknowledged that LAZY should be the default association fetching strategy:
+
+This decision was taken after noticing many performance issues associated with Hibernate 2 default eager fetching. Unfortunately, JPA has taken a different approach and decided that to-many associations be LAZY while to-one relationships are fetched eagerly.
+
+| Association Type | Default Fetching Policy |
+|------------------|-------------------------|
+| @OneToMany       | LAZY                    |
+| @ManyToMany      | LAZY                    |
+| @ManyToOne       | EAGER                   |
+| @OneToOne        | EAGER                   |
+
+##### Eager Fetching Inconsistencies
+
+While it may be convenient to just mark associations as EAGER, delegating the fetching responsibility to Hibernate, it’s advisable to resort to query-based fetch plans.
+
+An EAGER association will always be fetched and the fetching strategy is not consistent across all querying techniques.
+
+Next, I’m going to demonstrate how EAGER fetching behaves for all Hibernate querying variants.
+
+![image](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/4ba7b8e5-64eb-4b72-83d6-2fce3a9b06ba)
+
+The Product entity has the following associations:
+
+```java
+@ManyToOne(fetch = FetchType.EAGER)
+@JoinColumn(
+    name = "company_id",
+    nullable = false
+)
+private Company company;
+ 
+@OneToOne(
+    mappedBy = "product",
+    fetch = FetchType.LAZY,
+    cascade = CascadeType.ALL,
+    optional = false
+)
+private WarehouseProductInfo warehouseProductInfo;
+ 
+@ManyToOne(fetch = FetchType.LAZY)
+@JoinColumn(name = "importer_id")
+private Importer importer;
+ 
+@OneToMany(
+    mappedBy = "product",
+    fetch = FetchType.LAZY,
+    cascade = CascadeType.ALL,
+    orphanRemoval = true
+)
+@OrderBy("index")
+private Set<Image> images = new LinkedHashSet<>();
+```
+
+The company association is marked as EAGER and Hibernate will always employ a fetching strategy to initialize it along with its owner entity.
+
+##### Persistence Context Loading
+
+First we’ll load the entity using the Persistence Context API:
+
+```java
+Product product = entityManager.find(Product.class, productId);
+```
+
+Which generates the following SQL SELECT statement:
+
+```sql
+Query:{[
+select
+    product0_.id as id1_18_1_,
+    product0_.code as code2_18_1_,
+    product0_.company_id as company_6_18_1_,
+    product0_.importer_id as importer7_18_1_,
+    product0_.name as name3_18_1_,
+    product0_.quantity as quantity4_18_1_,
+    product0_.version as version5_18_1_,
+    company1_.id as id1_6_0_,
+    company1_.name as name2_6_0_
+from Product product0_
+inner join Company company1_ on product0_.company_id=company1_.id
+where product0_.id=?][1]
+```
+
+The EAGER company association was retrieved using an inner join. For M such associations the owner entity table is going to be joined M times.
+
+Each extra join adds up to the overall query complexity and execution time. If we don’t even use all these associations, for every possible business scenario, then we’ve just paid the extra performance penalty for nothing in return.
+
+##### JPQL and Criteria
+
+```java
+Product product = entityManager.createQuery(
+    "select p " +
+    "from Product p " +
+    "where p.id = :productId", Product.class)
+.setParameter("productId", productId)
+.getSingleResult();
+```
+
+or with
+
+```java
+CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+CriteriaQuery<Product> cq = cb.createQuery(Product.class);
+Root<Product> productRoot = cq.from(Product.class);
+cq.where(cb.equal(productRoot.get("id"), productId));
+Product product = entityManager.createQuery(cq).getSingleResult();
+```
+
+Generates the following SQL SELECT statements:
+
+```sql
+Query:{[
+select
+    product0_.id as id1_18_,
+    product0_.code as code2_18_,
+    product0_.company_id as company_6_18_,
+    product0_.importer_id as importer7_18_,
+    product0_.name as name3_18_,
+    product0_.quantity as quantity4_18_,
+    product0_.version as version5_18_
+from Product product0_
+where product0_.id=?][1]}
+ 
+Query:{[
+select
+    company0_.id as id1_6_0_,
+    company0_.name as name2_6_0_
+from Company company0_
+where company0_.id=?][1]}
+```
+
+Both JPQL and Criteria queries default to select fetching, therefore issuing a secondary select for each individual EAGER association. The larger the associations’ number, the more additional individual SELECTS, the more it will affect our application performance.
+
+##### Hibernate Criteria API
+
+While JPA 2.0 added support for Criteria queries, Hibernate has long been offering a specific [dynamic query implementation.
+
+If the EntityManager implementation delegates method calls the legacy Session API, the JPA Criteria implementation was written from scratch. That’s the reason why Hibernate and JPA Criteria API behave differently for similar querying scenarios.
+
+The previous example Hibernate Criteria equivalent looks like this:
+
+```java
+Product product = (Product) session
+    .createCriteria(Product.class)
+    .add(Restrictions.eq("id", productId))
+    .uniqueResult();
+```
+
+And the associated SQL SELECT is:
+
+```sql
+Query:{[
+select
+    this_.id as id1_3_1_,
+    this_.code as code2_3_1_,
+    this_.company_id as company_6_3_1_,
+    this_.importer_id as importer7_3_1_,
+    this_.name as name3_3_1_,
+    this_.quantity as quantity4_3_1_,
+    this_.version as version5_3_1_,
+    hibernatea2_.id as id1_0_0_,
+    hibernatea2_.name as name2_0_0_
+from Product this_
+inner join Company hibernatea2_ on this_.company_id=hibernatea2_.id
+where this_.id=?][1]}
+```
+
+This query uses the join fetch strategy as opposed to select fetching, employed by JPQL/HQL and Criteria API.
+
+##### Hibernate Criteria and Eager Collections
+
+Let’s see what happens when the image collection fetching strategy is set to EAGER:
+
+```java
+@OneToMany(
+    mappedBy = "product",
+    fetch = FetchType.EAGER,
+    cascade = CascadeType.ALL,
+    orphanRemoval = true
+)
+@OrderBy("index")
+private Set<Image> images = new LinkedHashSet<>();
+```
+
+The following SQL is going to be generated:
+
+```sql
+Query:{[
+select
+    this_.id as id1_3_2_,
+    this_.code as code2_3_2_,
+    this_.company_id as company_6_3_2_,
+    this_.importer_id as importer7_3_2_,
+    this_.name as name3_3_2_,
+    this_.quantity as quantity4_3_2_,
+    this_.version as version5_3_2_,
+    hibernatea2_.id as id1_0_0_,
+    hibernatea2_.name as name2_0_0_,
+    images3_.product_id as product_4_3_4_,
+    images3_.id as id1_1_4_,
+    images3_.id as id1_1_1_,
+    images3_.index as index2_1_1_,
+    images3_.name as name3_1_1_,
+    images3_.product_id as product_4_1_1_
+from Product this_
+inner join Company hibernatea2_ on this_.company_id=hibernatea2_.id
+left outer join Image images3_ on this_.id=images3_.product_id
+where this_.id=?
+order by images3_.index][1]}
+```
+
+Hibernate Criteria doesn’t automatically group the parent entities list. Because of the one-to-many children table JOIN, for each child entity we are going to get a new parent entity object reference (all pointing to the same object in our current Persistence Context):
+
+```java
+product.setName("TV");
+product.setCompany(company);
+ 
+Image frontImage = new Image();
+frontImage.setName("front image");
+frontImage.setIndex(0);
+ 
+Image sideImage = new Image();
+sideImage.setName("side image");
+sideImage.setIndex(1);
+ 
+product.addImage(frontImage);
+product.addImage(sideImage);
+ 
+List products = session
+    .createCriteria(Product.class)
+    .add(Restrictions.eq("id", productId))
+    .list();
+     
+assertEquals(2, products.size());
+assertSame(products.get(0), products.get(1));
+```
+
+Because we have two image entities, we will get two Product entity references, both pointing to the same first-level cache entry.
+
+To fix it we need to instruct Hibernate Criteria to use distinct root entities:
+
+```java
+List products = session
+    .createCriteria(Product.class)
+    .add(Restrictions.eq("id", productId))
+    .setResultTransformer(
+        CriteriaSpecification.DISTINCT_ROOT_ENTITY
+    )
+    .list();
+ 
+assertEquals(1, products.size());
+```
+
+The EAGER fetching strategy is a code smell. Most often it’s used for simplicity sake without considering the long-term performance penalties. The fetching strategy should never be the entity mapping responsibility. Each business use case has different entity load requirements and therefore the fetching strategy should be delegated to each individual query.
+
+The global fetch plan should only define LAZY associations, which are fetched on a per-query basis. Combined with the [always check generated queries strategy](https://vladmihalcea.com/hibernate-facts-always-check-criteria-api-sql-queries/), the query-based fetch plans can improve application performance and reduce maintaining costs.
 
 #### FetchType.LAZY
 
@@ -574,3 +848,208 @@ To avoid this issue, you have to make sure that the cached entity is stored in t
 
 * Make sure that the `PostComment` entity is cacheable, meaning that you have annotated it with the Hibernate-specific `@Cache` annotation. Although JPA defines the @Cacheable annotation, that’s not enough since Hibernate needs to know what `CacheConcurrencycStrategy` you want to use for the entity in question.
 * Also, make sure that the Ehcache timeToIdleSeconds or the equivalent TTL(Time to live) setting of the other second-level cache providers is greater for entities than for the Query Cache. This will ensure that entities will stay in the cache longer than the query cache result set, which only stores the entity identifiers.
+
+## Slow Query Log
+
+Let’s consider we have the following `Post` entity class in our application:
+
+![Domain Model](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/4ccc3cac-1977-4af7-9dfb-33ee33306cad)
+
+In order to activate the slow query log, you need to set the `hibernate.session.events.log.LOG_QUERIES_SLOWER_THAN_MS` property to a value that’s greater than 0, representing the query execution threshold.
+
+In our case, any query that takes more than `25` milliseconds will trigger the slow query log entry.
+
+If you’re using Spring Boot, you can set this Hibernate setting in the `application.properties` configuration file:
+
+```	
+spring.jpa.properties.hibernate.session.events.log.LOG_QUERIES_SLOWER_THAN_MS=25
+```
+
+And, Hibernate will log all SQL queries that took more than 25 milliseconds to be executed. In order to see the slow query log entry, you need to make sure you have the following logger name set to at least the `info` level:
+
+```xml
+<logger name="org.hibernate.SQL_SLOW" level="info"/>
+```
+
+To see how the Hibernate slow query log works, we can check the Hibernate `org.hibernate.engine.jdbc.internal.ResultSetReturnImpl` class which is used for all SQL query executions:
+
+```java
+@Override
+public ResultSet extract(
+        Statement statement, String sql) {
+         
+    sqlStatementLogger.logStatement(sql);
+     
+    long executeStartNanos = 0;
+    if ( this.sqlStatementLogger.getLogSlowQuery() > 0 ) {
+        executeStartNanos = System.nanoTime();
+    }
+     
+    try {
+        final ResultSet rs;
+        try {
+            jdbcExecuteStatementStart();
+            rs = statement.executeQuery(sql);
+        }
+        finally {
+            jdbcExecuteStatementEnd();
+            sqlStatementLogger.logSlowQuery(
+                sql,
+                executeStartNanos
+            );
+        }
+        postExtract(rs, statement);
+        return rs;
+    }
+    catch (SQLException e) {
+        throw sqlExceptionHelper.convert(
+            e,
+            "could not extract ResultSet"
+        );
+    }
+}
+```
+
+So, the slow query log validates the underlying SQL query execution without taking into account how the `ResultSet` is transformed into entities, DTOs, `Tuple` instances, or the default `Object[]` array.
+
+Next, we are going to check how the SQl query logs work for both entity queries and native SQL statements.
+
+### Jpql Queries
+
+When executing the following JPQL query:
+
+```java
+List<Post> posts = entityManager
+.createQuery("""
+    select p
+    from Post p
+    where lower(title) like :titlePattern
+    order by p.createdOn desc
+""", Post.class)
+.setParameter(
+    "titlePattern",
+    "%Java%book%review%".toLowerCase()
+)
+.setFirstResult(1000)
+.setMaxResults(100)
+.getResultList();
+```
+
+Hibernate generates the following slow query log entry:
+
+```
+o.h.SQL_SLOW -
+    SlowQuery: 32 milliseconds.
+    SQL:
+    'PgPreparedStatement [
+        select
+            p.id as id1_0_,
+            p.created_by as created_2_0_,
+            p.created_on as created_3_0_,
+            p.title as title4_0_
+        from
+            post p
+        where lower(p.title) like '%java%book%review%'
+        order by p.created_on desc
+        limit 100
+        offset 1000
+    ]'
+```
+
+So, it works!
+
+The slow query threshold was set to 25 milliseconds, and, since the above SQL query took more than that, Hibernate added a slow query log entry.
+
+### Criteria API Queries
+
+When executing this Criteria API query:
+
+```java
+CriteriaBuilder builder = entityManager
+    .getCriteriaBuilder();
+ 
+CriteriaQuery<Post> postQuery = builder
+    .createQuery(Post.class);
+     
+Root<Post> post = postQuery.from(Post.class);
+ 
+postQuery
+    .where(
+        builder.like(
+            builder.lower(post.get("title")),
+            "%Java%book%review%".toLowerCase()
+        )
+    )
+    .orderBy(
+        builder.desc(post.get("createdOn"))
+    );
+ 
+List<Post> posts = entityManager.createQuery(
+    postQuery
+)
+.setFirstResult(1000)
+.setMaxResults(100)
+.getResultList();
+```
+
+Hibernate generates a slow query log entry, like this one:
+
+```
+o.h.SQL_SLOW -
+    SlowQuery: 27 milliseconds.
+    SQL: 'PgPreparedStatement [
+        select
+            p.id as id1_0_,
+            p.created_by as created_2_0_,
+            p.created_on as created_3_0_,
+            p.title as title4_0_
+        from
+            post p
+        where
+            lower(p.title) like '%java%book%review%'
+        order by p.created_on desc
+        limit 100
+        offset 1000
+    ]'
+```
+
+### Native SQL Queries
+
+When executing the native SQL query equivalent to the previous JPQL and Criteria API queries:
+
+```java
+List<Post> posts = entityManager
+.createNativeQuery("""
+    SELECT p.*
+    FROM post p
+    WHERE LOWER(p.title) LIKE :titlePattern
+    ORDER BY p.created_on DESC
+""", Post.class)
+.setParameter(
+    "titlePattern",
+    "%Java%book%review%".toLowerCase()
+)
+.setFirstResult(1000)
+.setMaxResults(100)
+.getResultList();
+```
+
+We get a slow query log message written by Hibernate:
+
+```
+o.h.SQL_SLOW -
+    SlowQuery: 27 milliseconds.
+    SQL: 'PgPreparedStatement [
+        SELECT
+            p.*
+        FROM post
+            p
+        WHERE
+            LOWER(p.title) LIKE '%java%book%review%'
+        ORDER BY p.created_on DESC
+        LIMIT 100
+        OFFSET 1000
+    ]'
+```
+
+In our case, the application query type doesn’t influence the slow query log since both JPQL and Criteria API generate SQL queries that are similar to the native SQL one we used in the last test case.
