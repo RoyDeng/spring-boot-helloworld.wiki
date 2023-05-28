@@ -170,7 +170,7 @@ Each node must have 4 processes installed.
 ### Management Tools (Kubens)
 
 * [Installation](https://github.com/ahmetb/kubectx#installation)
-* Query namespace.
+* Search namespaces.
   ```bash
   kubens
   ```
@@ -178,3 +178,254 @@ Each node must have 4 processes installed.
   ```bash
   kubens my-namespace
   ```
+
+## Ingress
+
+
+
+## Helm
+
+* Package manager for Kubernetes.
+
+### Charts
+
+
+
+## Volume
+
+### Storage Requirements
+
+* It cannot depend on pod lifecycle.
+* All nodes are accessible.
+* When the cluster crashes, the storage must not be affected.
+
+```yml
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv001
+spec:
+  capacity:
+    storage: 2Gi
+  accessModes:
+  - ReadWriteOnce
+  hostPath:
+    path: /tmp
+```
+
+### PersistentVolumeClaim Component
+
+* Decoupling: Decoupling Volume from specific storage locations provides flexibility and portability
+* Separation of responsibilities: Volume and PVC are defined by the developer, just put forward the storage requirements, let the K8s administrator do the persistent storage of the bound entity, PVC only regulates the access requirements, such as the storage size.
+
+![PersistentVolume vs PersistentVolumeClaim](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/c5fa7a5a-966f-4d90-8041-542825d5df75)
+
+```
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pvc-nginx
+spec:
+  containers:
+  - name: nginx
+    image: nginx
+    ports:
+    - containerPort: 80
+    volumeMounts: 
+      - name: volume-pv
+        mountPath: /usr/share/nginx/html
+  volumes:
+  - name: volume-pv
+    persistentVolumeClaim:
+      claimName: pv-claim
+
+---
+kind: PersistentVolumeClaim
+apiVersion: v1
+metadata:
+  name: pv-claim
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+```
+
+### Storage Class
+
+* Storage Backend is defined in the StorageClass component via `provisioner` attribute.
+* Each storage backend has own provisioner.
+* Provisioner is a field that determines which volume plugin should be used to provision the PVs. There are many volume plugins that are classified as either internal or external provisioners.
+
+| Volume Plugins       | Provisioner              |
+|----------------------|--------------------------|
+| GCEPersistentDisk    | kubernetes.io/gce-pd     |
+| AWSElasticBlockStore | kubernetes.io/aws-ebs    |
+| AzureFile            | kubernetes.io/azure-disk |
+| AzureDisk            | kubernetes.io/azure-disk |
+
+```yml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: standard-us-centrall-a-b-c
+provisioner: kubernetes.io/gce-pd
+parameters:
+  type: pd-standard
+reclaimPolicy: Delete
+volumeBindingMode: WaitForFirstConsumer 
+allowedTopologies:
+- matchLabelExpressions:
+  - key: failure-domain.beta.kubernetes.io/zone
+    values:
+    - us-central1-a
+    - us-central1-b
+    - us-central1-c
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: nginx-pvc
+  namespace: default
+  labels:
+    app: nginx
+    role: backend
+spec:
+  accessModes:
+    - ReadOnlyMany
+  resources:
+    requests:
+      storage: 8Gi
+  storageClassName: standard-us-centrall-a-b-c
+```
+
+![Storage Class](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/cf4e0ad8-acdc-4fc3-8b76-03cac065abe3)
+
+## StatefulSet
+
+### Stateless
+
+A stateless app is an application program that does not save client data generated in one session for use in the next session with that client.
+
+### Stateful
+
+A stateful app is a program that saves client data from the activities of one session for use in the next session.
+
+![Stateless vs Stateful](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/9a9eb082-3f6f-478c-82ff-dd1dab5c85d3)
+
+## Service
+
+### Why Need Service
+
+* Each pod has its own IP, and restarting the pod will change the IP.
+* Advantages of service:
+  * There is a fixed IP.
+  * Load balance.
+  * Low coupling, separate deployment and service.
+  * Combine the inner cluster with the outer cluster.
+
+### ClusterIP Service
+
+* Service Endpoints
+
+  ```bash
+  kubectl get endpoints
+  ```
+
+  * Kubernetes creates an endpoint object:
+    * The name is the same as Service.
+    * Search service members and endpoints.
+
+```yml
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-service
+spec:
+  type: ClusterIP
+  selector:
+    app: web
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8080
+```
+
+![ClusterIP Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/fdd0d488-80f5-42a5-b9bf-efeb99b29981)
+
+#### Clusterip Service With Multiple Ports
+
+![Multiple Ports](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/99ce5be1-e2c0-4318-b0f7-02ff21205078)
+
+### Headless Service
+
+* Service for StatefulSet.
+
+![Headless Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/73c001dd-6a5e-4f52-87c3-74acee02e763)
+
+### Nodeport Service
+
+* It provides an external port to connect pods not inside the cluster.
+* The port range is 30000-32767.
+* It is not suitable for production environment.
+
+  ```bash
+  kubectl get svc
+  ```
+
+  ![Nodeport Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/2c08f7ba-fe8a-4390-9882-c1bec1654216)
+
+```yml
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-service
+spec:
+  type: NodePort
+  selector:
+    app: web
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8080
+      nodePort: 30007
+```
+
+![Nodeport Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/98172408-d4df-4988-86a1-98d7f116428e)
+
+### LoadBalancer Service
+
+* The Cloud provides the LoadBalancer service, but the local physical machine does not.
+* LoadBalancer service is an extension of NodePort service.
+* NodePort service is an extension of ClusterIP service.
+
+  ![Extension](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/e46750ff-7713-40ba-9bef-c2fb8d5bf8a6)
+
+* The Production environment can replace Nodeport service with Ingress or loadbalancer.
+
+```yml
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-service
+spec:
+  type: LoadBalancer
+  selector:
+    app: web
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8080
+```
+
+![LoadBalancer Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/4d854468-617d-4172-abb0-e39172e19fe6)
+
+## Health Check
+
+### Liveness Probe
+
+
+
+### Readiness Probe
+
