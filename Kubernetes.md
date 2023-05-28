@@ -181,13 +181,170 @@ Each node must have 4 processes installed.
 
 ## Ingress
 
+We have deployed a pod, and when we want to access it through a browser, one way is to create an external service, so that we can access it through the external IP of the service and the port of the open service, but This approach is actually very inconvenient, because it is necessary to find the external IP of the service.
 
+![External Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/bdc79824-be1f-43d5-89fb-134527a77d0b)
+
+```yml
+apiVersion: v1
+kind: Service
+metadata:
+  name: myapp-external-service
+spec:
+ selector:
+   app: myapp
+ type: LoadBalancer
+ ports:
+   - protocol: TCP
+     port: 8080
+     targetPort: 8080
+     nodePort: 35010
+```
+
+At this time, the ingress component will be needed to provide domain name service, allowing users to access it through the domain name.
+
+![Ingress](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/42a8d163-2abc-46f3-9468-43cfaba4f91c)
+
+```yml
+apiVersion: networking.k8s.io/v1beta1
+kind: Ingress
+metadata:
+  name: myapp-ingress
+spec:
+  rules:
+  - host: myapp.com
+    http:
+      paths:
+      - backend:
+         serviceName: myapp-internal-service
+         servicePort: 8080
+```
+
+Internal Service
+
+```yml
+apiVersion: v1
+kind: Service
+metadata:
+  name: myapp-internal-service
+spec:
+  selector:
+    app: myapp
+  ports:
+    - protocol: TCP
+      port: 8080
+      targetPort: 8080
+```
+
+### Ingress Controller
+
+The Ingress controller is responsible for fulfilling the Ingress, usually with a load balancer, though it may also configure our edge router or additional frontends to help handle the traffic:
+
+* Evaluates and processes Ingress rules.
+* Manage redirections.
+* Entrypoint to the cluster.
+
+![Ingress Controller](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/691e7677-a24f-47bc-aa15-eb4eba2240ff)
+
+If we use a Cloud provider's load balancer, we don't have to implement it by ourselves.
+
+### Multiple Paths for Same Hosts
+
+#### One Domain Many Service
+
+```yml
+apiVersion: extensions/v1beta1
+kind: Ingress
+metadata:
+  name: simple-fanout-example
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-targer: /
+spec:
+  rules:
+  - host: myapp.com
+    http:
+      paths:
+      - path: /analytics
+        backend:
+          serviceName: analytics-service
+          servicePort: 3000
+      - path: /shopping
+        backend:
+          serviceName: shopping-service
+          servicePort: 8080
+```
+
+![One Domain Many Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/d005aef8-adef-4e76-97a6-1919aef24dfa)
+
+#### Sub-Domains
+
+```yml
+apiVersion: extensions/v1beta1
+kind: Ingress
+metadata:
+  name: name-virtual-host-ingress
+spec:
+  rules:
+  - host: analytics.myapp.com
+    http:
+      paths:
+        backend:
+          serviceName: analytics-service
+          servicePort: 3000
+  - host: shopping.myapp.com
+    http:
+      paths:
+        backend:
+          serviceName: shopping-service
+          servicePort: 8080
+```
+
+![Sub-Domains](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/36f3c10e-11df-46ef-a8ab-7209b802b8bf)
+
+### TLS
+
+```yml
+apiVersion: v1
+kind: Secret
+metadata:
+  name: testsecret-tls
+  namespace: default
+data:
+  tls.crt: base64 encoded cert
+  tls.key: base64 encoded key
+type: kubernetes.io/tls
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: tls-example-ingress
+spec:
+  tls:
+  - hosts:
+      - https-example.foo.com
+    secretName: testsecret-tls
+  rules:
+  - host: https-example.foo.com
+    http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: service1
+            port:
+              number: 80
+```
 
 ## Helm
 
 * Package manager for Kubernetes.
 
-### Charts
+### Chart
+
+![Helm Chart](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/7bd006e2-ff90-47c4-ba6e-111bee0be722)
+
+#### Structure
 
 
 
