@@ -22,4 +22,5 @@ Here we mainly introduce the technologies used in the project.
 * Message Queue
   * [RabbitMQ Cluster](RabbitMQ-Cluster)
 * Deployment
+  * [Docker](Docker)
   * [Kubernetes](Kubernetes)
