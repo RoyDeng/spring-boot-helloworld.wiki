@@ -34,6 +34,8 @@ Responsible for authentication and authorization of requests in Kubernetes.
 
 ![Master Node & Worker Node](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/33a108e7-b662-4c18-9208-ac1674c4fb22)
 
+# Kubernetes Components
+
 ## Cluster
 
 A collection of multiple nodes and masters in Kubernetes.
@@ -78,11 +80,18 @@ A collection of multiple nodes and masters in Kubernetes.
 
 ## Volumes
 
+Provides components for Pod-mounted storage systems. This storage system can be remote or on the cloud or on a local machine. It should be noted that k8s only maintains the state, and does not maintain the state of the storage system mounted by the Pod.
 
+![Volumes](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/0c3cbb50-8a63-4eae-83cd-5ad0d0d37293)
 
 ## Deployment
 
+* Configure pods via blueprints.
+* Abstract pods.
+* When the pod crashes, the replica can be used for backup. However, the db container cannot be backed up through the deployment replica, but needs to go through the Statefulset.
+* Stateless.
 
+![Deployment](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/c64b9511-37c5-408a-b55d-e6c78b05cd1f)
 
 ## StatefulSet
 
@@ -122,6 +131,13 @@ Each node must have 4 processes installed.
 ![Architecture](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/32c09518-ae66-4528-9343-b70628b63dab)
 
 ## Worker/Master Setup
+
+* Worker need more resource.
+* Master need less resource.
+* Add new Master/Work Node:
+  * Get new bare server.
+  * Install all the master/worker node processes.
+  * Add it to the cluster.
 
 ## Communication Between Core Components
 
