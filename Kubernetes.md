@@ -486,7 +486,7 @@ spec:
 
 # Helm
 
-* Package manager for Kubernetes.
+Package manager for Kubernetes.
 
 ## Chart
 
@@ -494,7 +494,89 @@ spec:
 
 ### Structure
 
+* Chart.yaml: Record some metadata about Chart, such as apiVersion, kubeversion.
+* values.yaml: Some parameter values ​​of some .Value objects by default.
+* charts: All chart yaml files that depend on this Chart.
+* templates: Save the template files used by this Chart, these template files can access the settings in values.yaml.
+* crds: Save a customizable resource definition file.
 
+### Sharing Helm Charts
+
+Search package command:
+
+```bash
+helm search <keyword>
+```
+
+## Usage Scenarios
+
+### Templating Engine
+
+Assuming that the build content of multiple container services we want to publish is only different in name and version, we can write a build template in the same place, and then use variables to import it in different places.
+
+container-pod-template.yaml
+
+```yml
+apiVersion: v1
+kind: Pod
+metadata:
+  name: {{ .Values.name }}
+spec:
+  containers:
+  - name: {{ .Values.container.name }}
+    image: {{ .Values.container.image }}
+    port: {{ .Values.container.port }}
+```
+
+values.yaml
+
+```yml
+name: my-app
+container:
+  name: my-app-container
+  image: my-app-image
+  port: 9001
+```
+
+### Values Injection Into Template Files
+
+1. Assign the values ​​parameter to another setting in my-values.yaml.
+
+  ```bash
+  helm install --values=my-values.yaml <chartname>
+  ```
+
+2. Add --set to specify the parameter value.
+
+  ```bash
+  helm install --set version=2.0.0
+  ```
+
+### Publish the Same Application in Different Environments
+
+Just package the original application into a Chart, and then publish it on Kubernetes clusters in different environments.
+
+### Release Management
+
+After Helm is released, it will record the version of each release.
+
+* Add new Chart.
+
+  ```bash
+  helm install <chartname>
+  ```
+
+* Update Chart.
+
+  ```bash
+  helm update <chartname>
+  ```
+
+* Rollback Chart
+
+  ```bash
+  helm rollback <chartname>
+  ```
 
 # Volume
 
@@ -728,9 +810,85 @@ spec:
 
 # Health Check
 
-## Liveness Probe
+Confirm that the pod service is alive.
 
+## Methods
 
+* ExecAction: Executes a command inside the pod. Assumed successful when the command returns 0 as exit code.
+* TCPSocketAction: Checks for a state of a particular port on the pod. Considered successful when the state of the port is open.
+* HTTPGetAction: Performs a GET request on pod’s IP. Assumed successful when the status code is greater than 200 and less than 400
 
-## Readiness Probe
+## Probe
 
+* Startup Probe: Startup Probe checks the pod to start running.
+* Liveness Probe: Liveness probe checks the status of the pod.
+* Readiness Probe: Readiness probe checks whether your application is ready to serve the requests.
+
+### Liveness Probe
+
+It checks the status of the pod.
+
+```yml
+apiVersion: apps/v1beta1
+kind: Deployment
+metadata:
+  name: front-end
+  namespace: instavote
+  labels:
+    app: front-end
+    env: dev
+spec:
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app: front-end
+        env: dev
+    spec:
+      containers:
+        - name: front-end
+          image: schoolofdevops/frontend
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8079
+          livenessProbe:
+            tcpSocket:
+              port: 8079
+            initialDelaySeconds: 5
+            periodSeconds: 5
+```
+
+### Readiness Probe
+
+It checks whether your application is ready to serve the requests.
+
+```yml
+apiVersion: apps/v1beta1
+kind: Deployment
+metadata:
+  name: front-end
+  namespace: instavote
+  labels:
+    app: front-end
+    env: dev
+spec:
+  replicas: 1
+  template:
+    metadata:
+      labels:
+        app: front-end
+        env: dev
+    spec:
+      containers:
+        - name: front-end
+          image: schoolofdevops/frontend
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 8079
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8079
+            initialDelaySeconds: 5
+            periodSeconds: 3
+```
