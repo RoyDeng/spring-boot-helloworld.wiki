@@ -129,16 +129,151 @@ Each node must have 4 processes installed.
 
 # Setup
 
+## Common kubectl Commands
 
+### Get Kubernetes Status
+
+```bash
+kubectl get nodes | pod | services | replicaset| deployment [name]
+```
+
+### Debug
+
+#### Search Pod Execution Records
+
+```bash
+kubectl logs [pod name]
+```
+
+#### Search Pod Status
+
+```bash
+kubectl describe pod [pod name]
+```
+
+#### Directly Open the Container Terminal Inside the Pod
+
+```bash
+kubectl exec -it [pod name] --bin/bash
+```
+
+#### Execute kubectl With Configuration File
+
+```bash
+kubectl apply -f [file name]
+```
 
 # Yaml Configuration File
 
-## Namespace
+## metadata
+
+This section is about the markup content of this published component.
+
+```yml
+metadata:
+  name: nginx-deployment
+  labels:
+    app: nginx
+```
+
+## specification
+
+This part is used to specify how to run the component, which can also be said to be the target state. It should be noted that the properties of spec will vary with the kind.
+
+```yml
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      labels:
+        app: nginx
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:1.16
+        ports:
+        - containerPort: 80
+```
+
+## template
+
+There is a special attribute template in the spec. It can be found that the template has its own metadata and spec. The template here is a `blueprint` of a Pod.
+
+```yml
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      labels:
+        app: nginx
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:1.16
+        ports:
+        - containerPort: 80
+```
+
+## label and selector
+
+In Kubernetes configuration files, label is used to mark components. These marks can be used to identify different components and establish `connections`.
+
+In the Kubernetes configuration file, selector can be used to select the components to be paired according to the label.
+
+```yml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-deployment
+  labels:
+    app: nginx
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nginx
+  template:
+    metadata:
+      labels:
+        app: nginx
+    spec:
+      containers:
+      - name: nginx
+        image: nginx:1.16
+        ports:
+        - containerPort: 8080
+```
+
+```yml
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-service
+spec:
+  selector:
+    app: nginx
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8080
+```
+
+nginx-service corresponds to the pod whose metadata is app: nginx through the selector.
+
+# Namespace
 
 * Organize resources in namespaces.
 * Virtual cluster inside a cluster.
 
-### Four default namespaces
+![Namespace](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/bd02b33d-66b9-4333-a4ed-bc43433bfd99)
+
+## Four default namespaces
 
 * kube-system
   * The process of the system.
@@ -151,23 +286,36 @@ Each node must have 4 processes installed.
 * default
   * The pod created by the user does not specify the default location of the namespace.
 
-### Why Use Namespace
+## Why Use Namespace
 
 1. All pods are in the same namespace, which is difficult to manage.
 
+  ![Resource Classification](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/9c158e77-2faa-45d8-81c9-3a684600ab12)
+
 2. Multiple teams use Kubernetes for development, and the same name will directly override the pod.
+
+  ![Avoid Deployment Conflicts](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/8d025b1d-f4d1-4dd9-9467-469df876dded)
 
 3. Resource sharing: Staging and development.
 
+  ![Resource Sharing](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/6efc6bdf-2fa0-453d-93f6-4df6d5088624)
+
 4. Access and resource limits on namespaces.
 
-### Features
+  ![Limit Resource and Access](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/63e1d062-8945-4568-818e-933e38cbe44e)
+
+## Features
 
 * Each Namespace needs to define its own ConfigMap and Secret.
 * Access service in another namespace.
+
+  ![Namespace Feature1](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/0b8782d1-89e5-49ff-adf0-31ba7e13fe3c)
+
 * Component cannot be created in namespace.
 
-### Management Tools (Kubens)
+  ![Namespace Feature2](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/89ef80af-57aa-4481-881e-88c1891fc3db)
+
+## Management Tools (Kubens)
 
 * [Installation](https://github.com/ahmetb/kubectx#installation)
 * Search namespaces.
@@ -179,7 +327,7 @@ Each node must have 4 processes installed.
   kubens my-namespace
   ```
 
-## Ingress
+# Ingress
 
 We have deployed a pod, and when we want to access it through a browser, one way is to create an external service, so that we can access it through the external IP of the service and the port of the open service, but This approach is actually very inconvenient, because it is necessary to find the external IP of the service.
 
@@ -236,7 +384,7 @@ spec:
       targetPort: 8080
 ```
 
-### Ingress Controller
+## Ingress Controller
 
 The Ingress controller is responsible for fulfilling the Ingress, usually with a load balancer, though it may also configure our edge router or additional frontends to help handle the traffic:
 
@@ -248,9 +396,9 @@ The Ingress controller is responsible for fulfilling the Ingress, usually with a
 
 If we use a Cloud provider's load balancer, we don't have to implement it by ourselves.
 
-### Multiple Paths for Same Hosts
+## Multiple Paths for Same Hosts
 
-#### One Domain Many Service
+### One Domain Many Service
 
 ```yml
 apiVersion: extensions/v1beta1
@@ -276,7 +424,7 @@ spec:
 
 ![One Domain Many Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/d005aef8-adef-4e76-97a6-1919aef24dfa)
 
-#### Sub-Domains
+### Sub-Domains
 
 ```yml
 apiVersion: extensions/v1beta1
@@ -301,7 +449,7 @@ spec:
 
 ![Sub-Domains](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/36f3c10e-11df-46ef-a8ab-7209b802b8bf)
 
-### TLS
+## TLS
 
 ```yml
 apiVersion: v1
@@ -336,21 +484,21 @@ spec:
               number: 80
 ```
 
-## Helm
+# Helm
 
 * Package manager for Kubernetes.
 
-### Chart
+## Chart
 
 ![Helm Chart](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/7bd006e2-ff90-47c4-ba6e-111bee0be722)
 
-#### Structure
+### Structure
 
 
 
-## Volume
+# Volume
 
-### Storage Requirements
+## Storage Requirements
 
 * It cannot depend on pod lifecycle.
 * All nodes are accessible.
@@ -370,7 +518,7 @@ spec:
     path: /tmp
 ```
 
-### PersistentVolumeClaim Component
+## PersistentVolumeClaim Component
 
 * Decoupling: Decoupling Volume from specific storage locations provides flexibility and portability
 * Separation of responsibilities: Volume and PVC are defined by the developer, just put forward the storage requirements, let the K8s administrator do the persistent storage of the bound entity, PVC only regulates the access requirements, such as the storage size.
@@ -409,7 +557,7 @@ spec:
       storage: 1Gi
 ```
 
-### Storage Class
+## Storage Class
 
 * Storage Backend is defined in the StorageClass component via `provisioner` attribute.
 * Each storage backend has own provisioner.
@@ -459,21 +607,21 @@ spec:
 
 ![Storage Class](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/cf4e0ad8-acdc-4fc3-8b76-03cac065abe3)
 
-## StatefulSet
+# StatefulSet
 
-### Stateless
+## Stateless
 
 A stateless app is an application program that does not save client data generated in one session for use in the next session with that client.
 
-### Stateful
+## Stateful
 
 A stateful app is a program that saves client data from the activities of one session for use in the next session.
 
 ![Stateless vs Stateful](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/9a9eb082-3f6f-478c-82ff-dd1dab5c85d3)
 
-## Service
+# Service
 
-### Why Need Service
+## Why Need Service
 
 * Each pod has its own IP, and restarting the pod will change the IP.
 * Advantages of service:
@@ -482,7 +630,7 @@ A stateful app is a program that saves client data from the activities of one se
   * Low coupling, separate deployment and service.
   * Combine the inner cluster with the outer cluster.
 
-### ClusterIP Service
+## ClusterIP Service
 
 * Service Endpoints
 
@@ -511,17 +659,17 @@ spec:
 
 ![ClusterIP Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/fdd0d488-80f5-42a5-b9bf-efeb99b29981)
 
-#### Clusterip Service With Multiple Ports
+### Clusterip Service With Multiple Ports
 
 ![Multiple Ports](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/99ce5be1-e2c0-4318-b0f7-02ff21205078)
 
-### Headless Service
+## Headless Service
 
 * Service for StatefulSet.
 
 ![Headless Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/73c001dd-6a5e-4f52-87c3-74acee02e763)
 
-### Nodeport Service
+## Nodeport Service
 
 * It provides an external port to connect pods not inside the cluster.
 * The port range is 30000-32767.
@@ -551,7 +699,7 @@ spec:
 
 ![Nodeport Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/98172408-d4df-4988-86a1-98d7f116428e)
 
-### LoadBalancer Service
+## LoadBalancer Service
 
 * The Cloud provides the LoadBalancer service, but the local physical machine does not.
 * LoadBalancer service is an extension of NodePort service.
@@ -578,11 +726,11 @@ spec:
 
 ![LoadBalancer Service](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/4d854468-617d-4172-abb0-e39172e19fe6)
 
-## Health Check
+# Health Check
 
-### Liveness Probe
+## Liveness Probe
 
 
 
-### Readiness Probe
+## Readiness Probe
 
