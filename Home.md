@@ -41,7 +41,7 @@ brew install openjdk@8
 sudo ln -sfn /usr/local/opt/openjdk@8/libexec/openjdk.jdk /Library/Java/JavaVirtualMachines/openjdk-8.jdk
 ```
 
-## Javahome Function
+### Javahome Function
 
 ```shell
 javahome() {
