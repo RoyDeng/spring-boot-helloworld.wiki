@@ -86,6 +86,30 @@ Enable container to container or container to host to communicate with each othe
 
 ![Overlay Networks](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/ccf7a497-40b1-4a26-97e0-f3e7536bad71)
 
+### Network Between Different Containers on the Same Node
+
+For the transmission between different containers on the same node, it basically relies on Linux Bridge to help. Forwarding Table is used to determine how to transmit packets, and iptables is used to determine whether packets can pass.
+
+By default, Docker will let iptables intervene in the processing of Linux Bridge. At the same time, it adopts a whitelist mechanism. If it does not meet the rules, it will be discarded. However, Docker’s approach here is to add relevant rules to open up the packet connection.
+
+![Network Between Different Containers on the Same Node](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/20d1d6f4-763c-4338-a8d3-7733838e6cf0)
+
+### Containers Access the External Network
+
+![Containers Access the External Network1](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/81c598c5-e76f-4078-a0f0-653cfd105523)
+
+Through Source Network Address Translation (SNAT), we can let the external network know how to send the packet back to our host, and then the Kernel in the host will transfer the packet back to the container.
+
+When Docker is installed, the default iptables firewall will be set as a whitelist mechanism, and packets without descriptions will be discarded, so we can modify it to a blacklist mechanism, or add a new rule to allow container packets to connect to the outside world.
+
+![Containers Access the External Network2](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/e38f4453-dbdd-4a59-945c-b684020c3cb2)
+
+### External Network Access Containers
+
+The strategy to be adopted here is Destination Network Address Translation (DNAT), which modifies the destination address of the packet.
+
+![External Network Access Containers](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/0d71e507-e794-40c4-876e-b337e0fbd649)
+
 ## Docker Swarm
 
 * Manage containers on multiple hosts.
@@ -345,6 +369,11 @@ docker build -t IMAGE -f FILE PATH
 
 * -t: Define the image name.
 * -f: Dockerfile name.
+
+### Differences in Usage Between Shell and Exec
+
+The shell format is the direct description format of RUN command arg1 arg2 arg3, while Exec is wrapped with [], and each parameter is described separately, such as RUN ["command", "arg1", "arg2", "arg3"] etc.
+It is recommended that RUN commands should be in Shell format and CMD/ENTRYPOINT should be in EXEC format.
 
 ## Docker Compose
 
