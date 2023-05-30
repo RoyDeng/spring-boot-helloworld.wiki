@@ -1053,3 +1053,54 @@ o.h.SQL_SLOW -
 ```
 
 In our case, the application query type doesn’t influence the slow query log since both JPQL and Criteria API generate SQL queries that are similar to the native SQL one we used in the last test case.
+
+## Constraints
+
+To maintain data integrity and consistency, or to implement business requirements, the SQL standard defines integrity constraints.
+
+* NOT NULL: Make sure the field does not have a null value. For example, in the student information table, the student's name, date of birth, gender, etc. must have data.
+* UNIQUE: Ensures that the values ​​in the field are not duplicated. For example, each student's ID card, mobile phone number, etc. need to be unique.
+* Primary Key: uniquely identifies each row of data in the table. For example, in the student information table, the student number is usually used as the primary key. The primary key field cannot be empty and is unique. Each table can have one and only one primary key.
+* Foreign Key: Establish referential integrity between two tables. For example, a student belongs to a class, and the class field in the student information table is a foreign key that references the primary key of the class table. For foreign key references, the data being referenced must exist; a student cannot belong to a class that does not exist.
+* CHECK: Define more business rules. For example, the value of gender can only be "male" or "female", user name must be capitalized, etc.
+* DEFAULT: Provide default data for the field. For example, a player's level when they sign up defaults to level one.
+
+## Database Normalization
+
+* Normalization is the process of organizing the data in the database.
+* Normalization is used to minimize the redundancy from a relation or set of relations. It is also used to eliminate undesirable characteristics like Insertion, Update, and Deletion Anomalies.
+* Normalization divides the larger table into smaller and links them using relationships.
+* The normal form is used to reduce redundancy from the database table.
+
+![Database Normalization](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/b751112f-5adb-4eb6-a29e-7b9533f358e4)
+
+### First Normal Form (1NF)
+
+* Data is stored in tables with rows that can be uniquely identified by a Primary Key.
+* Data within each table is stored in individual columns in its most reduced form.
+* There are no repeating groups.
+
+### Second Normal Form (2NF)
+
+* All the rules from 1NF must be satisfied.
+* Only those data that relates to a table’s primary key is stored in each table.
+
+### Third Normal Form (3NF)
+
+* All the rules from 2NF must be satisfied.
+* There should be no intra-table dependencies between the columns in each table.
+
+### Advantages
+
+* Normalization helps to minimize data redundancy.
+* Greater overall database organization.
+* Data consistency within the database.
+* Much more flexible database design.
+* Enforces the concept of relational integrity.
+
+### Disadvantages
+
+* You cannot start building the database before knowing what the user needs.
+* The performance degrades when normalizing the relations to higher normal forms.
+* It is very time-consuming and difficult to normalize relations of a higher degree.
+* Careless decomposition may lead to a bad database design, leading to serious problems.
