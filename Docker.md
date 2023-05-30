@@ -35,9 +35,13 @@ In addition to the presence or absence of the operating system, the virtual mach
 * Containers are isolated and do not conflict with each other.
 * Add a writable layer on top of the image.
 
+### Layered Architecture
+
 ![Layered Architecture](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/701ab072-9465-47c6-a760-98dc3eadec7a)
 
+### Image Layer
 
+![Image Layer](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/3cc733db-cb7f-4030-bcdf-ac696ced7078)
 
 ## Volume
 
@@ -50,19 +54,57 @@ In addition to the presence or absence of the operating system, the virtual mach
 
 ## Network
 
+Enable container to container or container to host to communicate with each other.
+
 ### Bridge
 
+* Default web interface.
+* Enables the container to connect to the host or other containers.
+* Use `docker run -p hostPort:targetPort` to connect the port of host and container.
+* Use `docker network create -d bridge` to customize the bridge.
 
+![Bridge Networks](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/e51a8e94-cc91-4e02-9366-a8853caee985)
 
 ### Host
 
+* Share the network with the host.
+* Canceled the isolation of the container on the network.
+* It can only be used on Linux systems.
 
+### Maclvan
+
+* The network card must be turned on promiscuous mode before use.
+* Set multiple mac addresses or ip on the physical network card to assign to the container.
+* Allow applications that can only use physical network cards to work normally.
+
+![Maclvan Networks](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/14f579ef-da09-4cb4-8bb9-dd6d41fa8862)
 
 ### Overlay
 
+* Enable containers between different hosts to communicate with each other.
+* [Docker Swarm](#docker-swarm).
 
+![Overlay Networks](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/ccf7a497-40b1-4a26-97e0-f3e7536bad71)
+
+## Docker Swarm
+
+* Manage containers on multiple hosts.
+* Automatically expand or reduce the number of containers.
+* Divide traffic.
+
+It regards each host as a node, and nodes are divided into the following two types:
+
+* Manager: Control workers, message synchronization, and assign tasks.
+
+  One of the managers is responsible for performing the above work. Once the leader fails, the other managers will use the [Raft Consensus Algorithm](http://thesecretlivesofdata.com/raft/) to elect a new leader to maintain the operation. The number of failures tolerated by the manager is (n-1)/2, so the official recommended number of managers is odd number.
+
+* worker: Execute the service.
+
+![Docker Swarm](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/011124b0-e216-4b07-a1c0-946d0ba16e34)
 
 # Operations
+
+![Operations](https://github.com/RoyDeng/spring-boot-helloworld/assets/29953421/96fd9ca2-700b-4d81-ac0f-56ebfecdd522)
 
 ## Image
 
@@ -204,6 +246,26 @@ In addition to the presence or absence of the operating system, the virtual mach
   docker network connect NETWORK CONTAINER
   ```
 
+## Docker Registry
+
+* Build the image file, and then add tags specially for the image file.
+
+  ```bash
+  docker build --tag TAG PATH | URL | -
+  ```
+
+* Tag the image file to belong to a repository.
+
+  ```bash
+  docker tag SOURCE_IMAGE[:TAG] TARGET_IMAGE[:TAG]
+  ```
+
+* The image file is uploaded to the repository.
+
+  ```bash
+  docker push NAME[:TAG]
+  ```
+
 ## Other
 
 * You need to log in before pushing the image, and there is also a logout.
@@ -224,6 +286,12 @@ In addition to the presence or absence of the operating system, the virtual mach
   docker --version
   ```
 
+* Get the output message of the container.
+
+  ```bash
+  docker logs -f CONTAINER
+  ```
+
 ## DockerFile
 
 ### Keywords
@@ -235,6 +303,7 @@ In addition to the presence or absence of the operating system, the virtual mach
 * ENV: Set environment variables.
 * EXPOSE: Open ports for other containers.
 * CMD/ENTRYPOINT: Executed when the container is started.
+* VOLUME: Create mount points locally or from other containers.
 
 ### Examples
 
@@ -305,6 +374,8 @@ Write a YAML file to define multiple containers, and you can start or delete all
   * unless-stopped
 
 * depends_on: Set the startup sequence, it will start after the specified service starts.
+* command: The command executed after the container is created.
+* build: Get the location of the DockerFile.
 
 ### Example
 
@@ -366,3 +437,26 @@ networks:
 
 ## Docker Swarm
 
+* Start Docker Swarm.
+
+  ```bash
+  docker swarm init
+  ```
+
+* Deploy the stack from a compose file.
+
+  ```bash
+  docker stack deploy --compose-file Compose STACK
+  ```
+
+* Check the list of services.
+
+  ```bash
+  docker service ls
+  ```
+
+* Remove the service directly, regardless of whether the service is part of a stack or not.
+
+  ```bash
+  docker service rm SERVICE
+  ```
